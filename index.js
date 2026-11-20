@@ -18,9 +18,12 @@ const API_VERSION = 'v1beta';
 
 // ---------------- Tunable settings ----------------
 // How long the visitor must be silent before Gemini decides "they finished".
-// Lower = faster reply. Higher = robot waits longer during long sentences / thinking pauses.
-const END_OF_SPEECH_SILENCE_MS = 800;
-const PREFIX_PADDING_MS = 200;
+// Configurable via env var (default: 1200ms per Milestone 3 decision)
+const END_OF_SPEECH_SILENCE_MS = Number(process.env.VAD_SILENCE_MS) || 1200;
+const PREFIX_PADDING_MS = Number(process.env.VAD_PREFIX_PADDING_MS) || 200;
+const START_OF_SPEECH_SENSITIVITY = process.env.VAD_START_SENSITIVITY || 'START_SENSITIVITY_LOW';
+const END_OF_SPEECH_SENSITIVITY = process.env.VAD_END_SENSITIVITY || 'END_SENSITIVITY_LOW';
+
 // Keeps the conversation memory small so the free-tier token quota is not exhausted.
 // If Gemini rejects the setup message after you enable this, set it to false.
 const USE_CONTEXT_COMPRESSION = true;
@@ -85,7 +88,8 @@ function buildSetupMessage(history) {
     outputAudioTranscription: {},
     realtimeInputConfig: {
       automatic_activity_detection: {
-        start_of_speech_sensitivity: 'START_SENSITIVITY_LOW',
+        start_of_speech_sensitivity: START_OF_SPEECH_SENSITIVITY,
+        end_of_speech_sensitivity: END_OF_SPEECH_SENSITIVITY,
         prefix_padding_ms: PREFIX_PADDING_MS,
         silence_duration_ms: END_OF_SPEECH_SILENCE_MS
       }
@@ -146,23 +150,155 @@ wss.on('connection', (clientWs) => {
   let audioChunkCount = 0;
   const historyTurns = [];
 
-  let userTurnBuffer = [];
+  let activeTurnUserBuffer = [];
   let aiTurnBuffer = [];
+  let lastCommittedUserText = '';
+  let deliveredAiText = '';
+  let lastInputTranscriptTime = 0;
+  let isInterruptedGeneration = false;
+  let isPostInterrupt = false;
 
-  let generationActive = false; // robot reply is currently being streamed to the browser
-  let muteTurn = false;         // this turn was only "acha/ok/hmm": throw the reply away
-  let dropGeneration = false;   // browser cut the robot locally: drop the rest of that reply
+  // Gate constants
+  const MAX_GATE_HOLD_MS = 300;
+  const MIN_STABILITY_MS = 200;
+  const MAX_BUFFER_BYTES = 32768; // 32 KB ~ 680 ms of 24 kHz Int16 audio
+  const MAX_QUEUED_EVENTS = 25;
+  const RECOVERY_INACTIVITY_MS = 3000;
 
-  function shouldDropReply() {
-    if (dropGeneration || muteTurn) return true;
-    const said = userTurnBuffer.join('');
-    if (said && isBackchannel(said)) {
-      muteTurn = true;
-      console.log(`[TURN] Visitor only said "${said.trim()}" -> not answering`);
-      sendToClient({ type: 'ignored' });
-      return true;
+  // Gate state: 'IDLE', 'GATE_BUFFERING', 'SERVER_AUDIO_TRANSMITTING', 'SUPPRESSED'
+  let gateState = 'IDLE';
+  let pendingGateQueue = [];
+  let currentGateQueueBytes = 0;
+  let gateDeadlineTimer = null;
+  let recoveryInactivityTimer = null;
+
+  // Unassigned / quarantine buffers
+  const unassignedTranscriptionQuarantine = [];
+  const ambiguousTurnBuffer = [];
+
+  let generationActive = false;
+  let muteTurn = false;
+  let dropGeneration = false;
+
+  function clearGateTimers() {
+    if (gateDeadlineTimer) {
+      clearTimeout(gateDeadlineTimer);
+      gateDeadlineTimer = null;
     }
-    return false;
+  }
+
+  function clearRecoveryTimer() {
+    if (recoveryInactivityTimer) {
+      clearTimeout(recoveryInactivityTimer);
+      recoveryInactivityTimer = null;
+    }
+  }
+
+  function releaseGate(reason = '') {
+    if (gateState === 'SERVER_AUDIO_TRANSMITTING') return;
+    clearGateTimers();
+    gateState = 'SERVER_AUDIO_TRANSMITTING';
+    generationActive = true;
+    muteTurn = false;
+
+    if (reason) {
+      console.log(`[GATE DECISION] RELEASED (${reason}). Flushing ${pendingGateQueue.length} items (${currentGateQueueBytes} bytes) to browser.`);
+    }
+
+    // Drain FIFO queue preserving exact arrival order
+    const queue = pendingGateQueue;
+    pendingGateQueue = [];
+    currentGateQueueBytes = 0;
+
+    for (const item of queue) {
+      if (item.isBinary) {
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.send(item.data, { binary: true });
+        }
+      } else if (item.type === 'ai_text') {
+        deliveredAiText += (deliveredAiText ? ' ' : '') + item.text;
+        sendToClient({ type: 'ai_text', text: item.text });
+      }
+    }
+  }
+
+  function suppressGate(reason = '') {
+    if (gateState === 'SUPPRESSED') return;
+    clearGateTimers();
+    gateState = 'SUPPRESSED';
+    muteTurn = true;
+    generationActive = false;
+
+    console.log(`[GATE DECISION] SUPPRESSED (${reason}). Purged ${pendingGateQueue.length} items (${currentGateQueueBytes} bytes). 0 audio bytes sent.`);
+    pendingGateQueue = [];
+    currentGateQueueBytes = 0;
+    sendToClient({ type: 'ignored' });
+  }
+
+  function evaluateGateAtDeadline() {
+    if (gateState !== 'GATE_BUFFERING') return;
+
+    const currentText = cleanUserText(activeTurnUserBuffer.join(''));
+    const now = Date.now();
+    const timeSinceLastUpdate = now - lastInputTranscriptTime;
+
+    // Condition to suppress:
+    // 1. Text is an isolated backchannel.
+    // 2. Text has remained unchanged for at least MIN_STABILITY_MS (200 ms).
+    if (currentText && isBackchannel(currentText) && timeSinceLastUpdate >= MIN_STABILITY_MS) {
+      suppressGate(`Isolated backchannel "${currentText}" confirmed stable for ${timeSinceLastUpdate} ms >= ${MIN_STABILITY_MS} ms`);
+    } else {
+      // Fail-open: text is empty, ambiguous, updated recently, or meaningful
+      releaseGate(`Deadline reached (300 ms): text="${currentText}", age=${timeSinceLastUpdate} ms -> Fail-open`);
+    }
+  }
+
+  function checkImmediateGateRelease() {
+    if (gateState !== 'GATE_BUFFERING') return;
+
+    const currentText = cleanUserText(activeTurnUserBuffer.join(''));
+    if (currentText && !isBackchannel(currentText)) {
+      releaseGate(`Meaningful speech observed: "${currentText}"`);
+    }
+  }
+
+  function bufferOutgoingEvent(item) {
+    if (gateState === 'SUPPRESSED') return;
+
+    if (gateState === 'SERVER_AUDIO_TRANSMITTING') {
+      // Direct stream
+      if (item.isBinary) {
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.send(item.data, { binary: true });
+        }
+      } else if (item.type === 'ai_text') {
+        deliveredAiText += (deliveredAiText ? ' ' : '') + item.text;
+        sendToClient({ type: 'ai_text', text: item.text });
+      }
+      return;
+    }
+
+    // In GATE_BUFFERING state
+    const itemBytes = item.isBinary ? item.data.byteLength || item.data.length || 0 : (item.text ? item.text.length : 0);
+    currentGateQueueBytes += itemBytes;
+    pendingGateQueue.push(item);
+
+    // Hard resource limits check
+    if (currentGateQueueBytes > MAX_BUFFER_BYTES || pendingGateQueue.length > MAX_QUEUED_EVENTS) {
+      console.warn(`[GATE OVERFLOW] Limit exceeded (${currentGateQueueBytes} bytes, ${pendingGateQueue.length} events) -> Immediate fail-open`);
+      releaseGate('Buffer resource limit exceeded');
+    }
+  }
+
+  function resetGateForNewTurn() {
+    clearGateTimers();
+    gateState = 'IDLE';
+    pendingGateQueue = [];
+    currentGateQueueBytes = 0;
+    deliveredAiText = '';
+    generationActive = false;
+    muteTurn = false;
+    dropGeneration = false;
   }
 
   function sendToClient(msg) {
@@ -171,26 +307,44 @@ wss.on('connection', (clientWs) => {
     else clientWs.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
   }
 
-  // Saves whatever has been said so far as one turn (also used when interrupted)
-  function flushTurn() {
-    const wasMuted = muteTurn;
-    const userText = cleanUserText(userTurnBuffer.join(''));
-    const aiText = aiTurnBuffer.join('').trim();
-    userTurnBuffer = [];
-    aiTurnBuffer = [];
-    muteTurn = false;
-    dropGeneration = false;
-    generationActive = false;
-    if (wasMuted) return; // short acknowledgement: not saved, nothing shown
-    if (!userText && !aiText) return;
+  // Saves completed turn to conversation history
+  function commitTurnToHistory(userText, aiText, postInterruptFlag = false) {
+    const cleanUser = cleanUserText(userText);
+    const cleanAi = (aiText || '').trim();
+    if (!cleanUser && !cleanAi) return;
 
-    console.log(`[TURN] User: "${userText}" | AI: "${aiText}"`);
-    if (userText) historyTurns.push({ role: 'user', text: userText });
-    if (aiText) historyTurns.push({ role: 'model', text: aiText });
+    console.log(`[HISTORY COMMIT] User: "${cleanUser}" | AI: "${cleanAi}" (postInterrupt: ${postInterruptFlag})`);
+    historyTurns.push({ role: 'user', text: cleanUser, isPostInterrupt: postInterruptFlag });
+    if (cleanAi) {
+      historyTurns.push({ role: 'model', text: cleanAi });
+    }
     if (historyTurns.length > MAX_HISTORY_TURNS) {
       historyTurns.splice(0, historyTurns.length - MAX_HISTORY_TURNS);
     }
-    sendToClient({ type: 'turn_complete', userText, aiText });
+    sendToClient({ type: 'turn_complete', userText: cleanUser, aiText: cleanAi });
+  }
+
+  function flushTurn(isTurnComplete = false) {
+    clearRecoveryTimer();
+
+    if (isTurnComplete) {
+      // Normal turn completion
+      const fullUserText = cleanUserText(activeTurnUserBuffer.join(''));
+      const wasSuppressed = (gateState === 'SUPPRESSED');
+
+      if (!wasSuppressed && (fullUserText || deliveredAiText)) {
+        commitTurnToHistory(fullUserText || lastCommittedUserText, deliveredAiText, isPostInterrupt);
+      } else if (wasSuppressed) {
+        console.log(`[TURN] Suppressed turn completed. Omitted from history.`);
+      }
+
+      // Turn is now sealed
+      activeTurnUserBuffer = [];
+      aiTurnBuffer = [];
+      lastCommittedUserText = '';
+      isPostInterrupt = false;
+      resetGateForNewTurn();
+    }
   }
 
   function scheduleReconnect() {
@@ -232,53 +386,122 @@ wss.on('connection', (clientWs) => {
         if (!serverContent) return;
 
         if (serverContent.interrupted) {
-          console.log('[GEMINI] Interrupted by visitor');
-          flushTurn(); // keep what was already said instead of throwing it away
+          console.log('[GEMINI EVENT] serverContent.interrupted: Visitor interrupted AI speech');
+          isInterruptedGeneration = true;
+          isPostInterrupt = true;
+          clearGateTimers();
+          clearRecoveryTimer();
+
+          // Halt and purge any unreleased gate output immediately
+          pendingGateQueue = [];
+          currentGateQueueBytes = 0;
+          gateState = 'IDLE';
+
+          // Tell browser to stop playback immediately
           sendToClient({ type: 'interrupted' });
+
+          // Start anti-hang recovery timer: if 3000ms pass with zero ASR and zero model turns,
+          // quarantine any ambiguous uncompleted speech and reset state cleanly.
+          recoveryInactivityTimer = setTimeout(() => {
+            const danglingText = cleanUserText(activeTurnUserBuffer.join(''));
+            if (danglingText) {
+              console.log(`[RECOVERY TIMEOUT] Incomplete speech quarantined: "${danglingText}"`);
+              ambiguousTurnBuffer.push(danglingText);
+            } else {
+              console.log('[RECOVERY TIMEOUT] Zero speech transcribed during interruption hold.');
+            }
+            activeTurnUserBuffer = [];
+            isInterruptedGeneration = false;
+            resetGateForNewTurn();
+          }, RECOVERY_INACTIVITY_MS);
+
           return;
         }
 
         if (serverContent.inputTranscription?.text) {
           const chunk = serverContent.inputTranscription.text;
-          userTurnBuffer.push(chunk);
-          console.log(`[USER] ${chunk}`);
-          sendToClient({ type: 'user_text', text: chunk });
+          lastInputTranscriptTime = Date.now();
 
-          // Reply already started but the visitor only said "acha": cut it, do not repeat anything
-          if (generationActive && !muteTurn && isBackchannel(userTurnBuffer.join(''))) {
-            muteTurn = true;
-            sendToClient({ type: 'interrupted' });
-            sendToClient({ type: 'ignored' });
+          // If recovery timer was active, reset it since user is still speaking/ASR is active
+          if (recoveryInactivityTimer) {
+            clearRecoveryTimer();
+            recoveryInactivityTimer = setTimeout(() => {
+              const danglingText = cleanUserText(activeTurnUserBuffer.join(''));
+              if (danglingText) {
+                console.log(`[RECOVERY TIMEOUT] Incomplete speech quarantined: "${danglingText}"`);
+                ambiguousTurnBuffer.push(danglingText);
+              }
+              activeTurnUserBuffer = [];
+              isInterruptedGeneration = false;
+              resetGateForNewTurn();
+            }, RECOVERY_INACTIVITY_MS);
+          }
+
+          // Packet classification:
+          // If gate is in IDLE and turn is sealed (no pending model turn), route to quarantine
+          if (gateState === 'IDLE' && !generationActive && activeTurnUserBuffer.length === 0 && lastCommittedUserText) {
+            console.log(`[UNASSIGNED ASR] Received outside active turn window: "${chunk}" -> Quarantined`);
+            unassignedTranscriptionQuarantine.push(chunk);
+          } else {
+            activeTurnUserBuffer.push(chunk);
+            console.log(`[USER TRANSCRIPTION CHUNK] "${chunk}" (cumulative: "${activeTurnUserBuffer.join('')}")`);
+            sendToClient({ type: 'user_text', text: chunk });
+            // Immediate check: if gate is buffering and text becomes meaningful, release immediately!
+            checkImmediateGateRelease();
           }
         }
 
-        // Decide once per message whether the robot's reply (if any) should reach the browser
-        const hasReply =
-          !!serverContent.outputTranscription?.text ||
-          (Array.isArray(serverContent.modelTurn?.parts) &&
-            serverContent.modelTurn.parts.some((part) => part.inlineData?.data));
-        const dropReply = hasReply ? shouldDropReply() : false;
+        const hasOutputText = !!serverContent.outputTranscription?.text;
+        const hasOutputAudio = Array.isArray(serverContent.modelTurn?.parts) &&
+          serverContent.modelTurn.parts.some((part) => part.inlineData?.data);
 
-        if (serverContent.outputTranscription?.text && !dropReply) {
-          const chunk = serverContent.outputTranscription.text;
-          aiTurnBuffer.push(chunk);
-          generationActive = true;
-          console.log(`[AI] ${chunk}`);
-          sendToClient({ type: 'ai_text', text: chunk });
+        // When first model output arrives, initialize gate state if in IDLE
+        if ((hasOutputText || hasOutputAudio) && gateState === 'IDLE' && !isInterruptedGeneration) {
+          clearRecoveryTimer();
+          const initialText = cleanUserText(activeTurnUserBuffer.join(''));
+
+          if (initialText && !isBackchannel(initialText)) {
+            // Fast path: meaningful speech already exists! Release immediately with 0 ms added latency
+            releaseGate(`Initial transcript already meaningful: "${initialText}"`);
+          } else {
+            // Transcript is empty or looks like backchannel: begin 300 ms decision window
+            gateState = 'GATE_BUFFERING';
+            console.log(`[GATE] Started 300 ms decision window (current text: "${initialText}")`);
+            clearGateTimers();
+            gateDeadlineTimer = setTimeout(evaluateGateAtDeadline, MAX_GATE_HOLD_MS);
+          }
         }
 
-        if (Array.isArray(serverContent.modelTurn?.parts) && !dropReply) {
+        if (hasOutputText && !dropGeneration) {
+          const chunk = serverContent.outputTranscription.text;
+          aiTurnBuffer.push(chunk);
+          bufferOutgoingEvent({ type: 'ai_text', text: chunk, isBinary: false });
+        }
+
+        if (hasOutputAudio && !dropGeneration) {
           for (const part of serverContent.modelTurn.parts) {
             if (part.inlineData?.data) {
-              generationActive = true;
-              sendToClient(Buffer.from(part.inlineData.data, 'base64'));
+              const buf = Buffer.from(part.inlineData.data, 'base64');
+              bufferOutgoingEvent({ type: 'audio', data: buf, isBinary: true });
             }
           }
         }
 
         if (serverContent.turnComplete) {
-          flushTurn();
-          sendToClient({ type: 'turn_end' });
+          console.log(`[GEMINI EVENT] serverContent.turnComplete (isInterruptedGeneration: ${isInterruptedGeneration})`);
+          
+          if (isInterruptedGeneration) {
+            // This turnComplete belongs to the TRUNCATED/INTERRUPTED model generation!
+            // Commit whatever portion of the AI response was delivered before interruption.
+            console.log(`[INTERRUPT CLOSEOUT] Committing delivered AI portion: "${deliveredAiText}"`);
+            commitTurnToHistory(lastCommittedUserText, deliveredAiText, false);
+            isInterruptedGeneration = false;
+            // DO NOT clear activeTurnUserBuffer! Visitor may still be speaking or awaiting response.
+          } else {
+            // Normal turn completion
+            flushTurn(true);
+            sendToClient({ type: 'turn_end' });
+          }
         }
       } catch (err) {
         console.error('[GEMINI] Error handling message:', err.message);
@@ -329,9 +552,13 @@ wss.on('connection', (clientWs) => {
         }
         connectGemini();
       } else if (data.type === 'barge_in') {
-        // browser stopped the robot locally; Gemini may still be streaming the old reply
-        if (generationActive) {
+        // browser stopped the robot locally; drop the rest of that reply
+        if (generationActive || gateState === 'GATE_BUFFERING') {
           dropGeneration = true;
+          clearGateTimers();
+          pendingGateQueue = [];
+          currentGateQueueBytes = 0;
+          gateState = 'IDLE';
           console.log('[WS] Barge-in: dropping the rest of the current reply');
         }
       }
@@ -345,6 +572,10 @@ wss.on('connection', (clientWs) => {
     if (activeClient === clientWs) activeClient = null;
     isClosing = true;
     clearTimeout(reconnectTimer);
+    clearGateTimers();
+    clearRecoveryTimer();
+    pendingGateQueue = [];
+    currentGateQueueBytes = 0;
     if (geminiWs) {
       try { geminiWs.close(); } catch (e) { }
       geminiWs = null;
