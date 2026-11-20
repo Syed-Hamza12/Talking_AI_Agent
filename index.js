@@ -160,6 +160,8 @@ wss.on('connection', (clientWs) => {
   let lastInputTranscriptTime = 0;
   let isInterruptedGeneration = false;
   let isPostInterrupt = false;
+  let pendingResetRequestId = null;
+  let isSessionResetting = false;
 
   // Gate constants
   const MAX_GATE_HOLD_MS = 300;
@@ -410,6 +412,18 @@ wss.on('connection', (clientWs) => {
           isGeminiReady = true;
           reconnectAttempts = 0;
 
+          if (isSessionResetting && pendingResetRequestId) {
+            const reqId = pendingResetRequestId;
+            isSessionResetting = false;
+            pendingResetRequestId = null;
+            console.log(`[RESET BARRIER] Dispatching session_reset_ack for requestId: ${reqId}, sessionGeneration: ${currentGeneration}`);
+            sendToClient({
+              type: 'session_reset_ack',
+              requestId: reqId,
+              sessionGeneration: currentGeneration
+            });
+          }
+
           sendToClient({ type: 'ready' });
           return;
         }
@@ -570,6 +584,18 @@ wss.on('connection', (clientWs) => {
       geminiWs = null;
       isGeminiReady = false;
 
+      if (isSessionResetting && pendingResetRequestId) {
+        console.error(`[RESET BARRIER] Setup failed for generation ${currentGeneration} during reset`);
+        const reqId = pendingResetRequestId;
+        isSessionResetting = false;
+        pendingResetRequestId = null;
+        sendToClient({
+          type: 'session_reset_failed',
+          requestId: reqId,
+          error: `Gemini socket closed before setupComplete (code: ${code})`
+        });
+      }
+
       // Safe disconnect cleanup:
       clearGateTimers();
       clearRecoveryTimer();
@@ -638,6 +664,29 @@ wss.on('connection', (clientWs) => {
           gateState = 'IDLE';
           console.log('[WS] Barge-in: dropping the rest of the current reply');
         }
+      } else if (data.type === 'reset_session') {
+        const requestId = data.requestId || 'req_' + Date.now();
+        console.log(`[WS] reset_session received (requestId: ${requestId}): establishing reset barrier`);
+        isSessionResetting = true;
+        pendingResetRequestId = requestId;
+
+        historyTurns.length = 0;
+        activeTurnUserBuffer.length = 0;
+        aiTurnBuffer.length = 0;
+        unassignedTranscriptionQuarantine.length = 0;
+        ambiguousTurnBuffer.length = 0;
+        lastCommittedUserText = '';
+        deliveredAiText = '';
+        clearGateTimers();
+        clearRecoveryTimer();
+        pendingGateQueue = [];
+        currentGateQueueBytes = 0;
+        resetGateForNewTurn();
+        if (geminiWs) {
+          try { geminiWs.close(); } catch (e) { }
+          geminiWs = null;
+        }
+        connectGemini();
       }
     } catch (err) {
       console.error('[WS] Bad client message:', err.message);
