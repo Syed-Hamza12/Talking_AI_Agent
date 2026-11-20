@@ -143,11 +143,14 @@ wss.on('connection', (clientWs) => {
   activeClient = clientWs;
 
   let geminiWs = null;
+  let geminiSessionGeneration = 0; // Monotonically increasing generation number for session ownership
   let isGeminiReady = false;
   let isClosing = false;
   let reconnectTimer = null;
   let reconnectAttempts = 0;
+  let suppressInterruptedModelTurn = false;
   let audioChunkCount = 0;
+  let droppedAudioChunkCount = 0;
   const historyTurns = [];
 
   let activeTurnUserBuffer = [];
@@ -299,6 +302,7 @@ wss.on('connection', (clientWs) => {
     generationActive = false;
     muteTurn = false;
     dropGeneration = false;
+    suppressInterruptedModelTurn = false;
   }
 
   function sendToClient(msg) {
@@ -358,23 +362,51 @@ wss.on('connection', (clientWs) => {
 
   function connectGemini() {
     if (isClosing || clientWs.readyState !== WebSocket.OPEN) return;
-    if (geminiWs) return; // never run two sessions for one browser
+    if (geminiWs && (geminiWs.readyState === WebSocket.OPEN || geminiWs.readyState === WebSocket.CONNECTING)) {
+      console.log('[GEMINI] Existing session still active or connecting; skipping duplicate connect.');
+      return;
+    }
 
-    console.log(`[GEMINI] Connecting to ${MODEL_ID}...`);
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+
+    geminiSessionGeneration++;
+    const currentGeneration = geminiSessionGeneration;
+    console.log(`[GEMINI] Connecting to ${MODEL_ID} (Session Generation: ${currentGeneration})...`);
+
     const ws = new WebSocket(getGeminiWebSocketUrl());
     geminiWs = ws;
+    isGeminiReady = false;
+
+    // Helper: Validates if this callback belongs to the current active session
+    function isSessionActive() {
+      return !isClosing &&
+        clientWs.readyState === WebSocket.OPEN &&
+        geminiSessionGeneration === currentGeneration &&
+        geminiWs === ws;
+    }
 
     ws.on('open', () => {
-      console.log('[GEMINI] Socket open, sending setup...');
+      if (!isSessionActive()) {
+        console.warn(`[GEMINI STALE OPEN] Ignoring open event for generation ${currentGeneration} (active is ${geminiSessionGeneration}).`);
+        try { ws.close(); } catch (e) { }
+        return;
+      }
+      console.log(`[GEMINI] Socket open for generation ${currentGeneration}, sending setup...`);
       ws.send(JSON.stringify(buildSetupMessage(historyTurns)));
     });
 
     ws.on('message', (data) => {
+      if (!isSessionActive()) {
+        console.warn(`[GEMINI STALE MSG] Ignoring message for generation ${currentGeneration} (active is ${geminiSessionGeneration}).`);
+        return;
+      }
+
       try {
         const response = JSON.parse(data.toString('utf-8'));
 
         if (response.setupComplete) {
-          console.log('[GEMINI] Setup complete. READY.');
+          console.log(`[GEMINI] Setup complete. READY for generation ${currentGeneration}.`);
           isGeminiReady = true;
           reconnectAttempts = 0;
 
@@ -388,6 +420,7 @@ wss.on('connection', (clientWs) => {
         if (serverContent.interrupted) {
           console.log('[GEMINI EVENT] serverContent.interrupted: Visitor interrupted AI speech');
           isInterruptedGeneration = true;
+          suppressInterruptedModelTurn = true;
           isPostInterrupt = true;
           clearGateTimers();
           clearRecoveryTimer();
@@ -403,6 +436,7 @@ wss.on('connection', (clientWs) => {
           // Start anti-hang recovery timer: if 3000ms pass with zero ASR and zero model turns,
           // quarantine any ambiguous uncompleted speech and reset state cleanly.
           recoveryInactivityTimer = setTimeout(() => {
+            if (!isSessionActive()) return;
             const danglingText = cleanUserText(activeTurnUserBuffer.join(''));
             if (danglingText) {
               console.log(`[RECOVERY TIMEOUT] Incomplete speech quarantined: "${danglingText}"`);
@@ -426,6 +460,7 @@ wss.on('connection', (clientWs) => {
           if (recoveryInactivityTimer) {
             clearRecoveryTimer();
             recoveryInactivityTimer = setTimeout(() => {
+              if (!isSessionActive()) return;
               const danglingText = cleanUserText(activeTurnUserBuffer.join(''));
               if (danglingText) {
                 console.log(`[RECOVERY TIMEOUT] Incomplete speech quarantined: "${danglingText}"`);
@@ -456,7 +491,7 @@ wss.on('connection', (clientWs) => {
           serverContent.modelTurn.parts.some((part) => part.inlineData?.data);
 
         // When first model output arrives, initialize gate state if in IDLE
-        if ((hasOutputText || hasOutputAudio) && gateState === 'IDLE' && !isInterruptedGeneration) {
+        if ((hasOutputText || hasOutputAudio) && gateState === 'IDLE' && !isInterruptedGeneration && !suppressInterruptedModelTurn) {
           clearRecoveryTimer();
           const initialText = cleanUserText(activeTurnUserBuffer.join(''));
 
@@ -473,29 +508,38 @@ wss.on('connection', (clientWs) => {
         }
 
         if (hasOutputText && !dropGeneration) {
-          const chunk = serverContent.outputTranscription.text;
-          aiTurnBuffer.push(chunk);
-          bufferOutgoingEvent({ type: 'ai_text', text: chunk, isBinary: false });
+          if (suppressInterruptedModelTurn) {
+            console.log('[INTERRUPT DROP] Discarding trailing model text from interrupted response');
+          } else {
+            const chunk = serverContent.outputTranscription.text;
+            aiTurnBuffer.push(chunk);
+            bufferOutgoingEvent({ type: 'ai_text', text: chunk, isBinary: false });
+          }
         }
 
         if (hasOutputAudio && !dropGeneration) {
-          for (const part of serverContent.modelTurn.parts) {
-            if (part.inlineData?.data) {
-              const buf = Buffer.from(part.inlineData.data, 'base64');
-              bufferOutgoingEvent({ type: 'audio', data: buf, isBinary: true });
+          if (suppressInterruptedModelTurn) {
+            console.log('[INTERRUPT DROP] Discarding trailing model audio from interrupted response');
+          } else {
+            for (const part of serverContent.modelTurn.parts) {
+              if (part.inlineData?.data) {
+                const buf = Buffer.from(part.inlineData.data, 'base64');
+                bufferOutgoingEvent({ type: 'audio', data: buf, isBinary: true });
+              }
             }
           }
         }
 
         if (serverContent.turnComplete) {
-          console.log(`[GEMINI EVENT] serverContent.turnComplete (isInterruptedGeneration: ${isInterruptedGeneration})`);
+          console.log(`[GEMINI EVENT] serverContent.turnComplete (isInterruptedGeneration: ${isInterruptedGeneration}, suppressInterruptedModelTurn: ${suppressInterruptedModelTurn})`);
           
-          if (isInterruptedGeneration) {
+          if (isInterruptedGeneration || suppressInterruptedModelTurn) {
             // This turnComplete belongs to the TRUNCATED/INTERRUPTED model generation!
             // Commit whatever portion of the AI response was delivered before interruption.
             console.log(`[INTERRUPT CLOSEOUT] Committing delivered AI portion: "${deliveredAiText}"`);
             commitTurnToHistory(lastCommittedUserText, deliveredAiText, false);
             isInterruptedGeneration = false;
+            suppressInterruptedModelTurn = false;
             // DO NOT clear activeTurnUserBuffer! Visitor may still be speaking or awaiting response.
           } else {
             // Normal turn completion
@@ -509,14 +553,42 @@ wss.on('connection', (clientWs) => {
     });
 
     ws.on('error', (err) => {
-      console.error('[GEMINI ERROR]', err.message);
+      if (!isSessionActive()) {
+        console.warn(`[GEMINI STALE ERROR] Ignoring error for generation ${currentGeneration}: ${err.message}`);
+        return;
+      }
+      console.error(`[GEMINI ERROR] Generation ${currentGeneration}:`, err.message);
     });
 
     ws.on('close', (code, reason) => {
-      console.warn(`[GEMINI] Disconnected (code: ${code}, reason: ${reason || 'none'})`);
-      if (geminiWs === ws) geminiWs = null;
+      if (!isSessionActive()) {
+        console.warn(`[GEMINI STALE CLOSE] Ignoring close for generation ${currentGeneration} (active is ${geminiSessionGeneration}).`);
+        return;
+      }
+
+      console.warn(`[GEMINI] Disconnected (generation ${currentGeneration}, code: ${code}, reason: ${reason || 'none'})`);
+      geminiWs = null;
       isGeminiReady = false;
-      flushTurn();
+
+      // Safe disconnect cleanup:
+      clearGateTimers();
+      clearRecoveryTimer();
+      pendingGateQueue = [];
+      currentGateQueueBytes = 0;
+
+      // Quarantines incomplete user speech so it never pollutes the reconnected session
+      const danglingUserText = cleanUserText(activeTurnUserBuffer.join(''));
+      if (danglingUserText) {
+        console.log(`[DISCONNECT CLEANUP] Quarantining uncompleted user speech across disconnect: "${danglingUserText}"`);
+        unassignedTranscriptionQuarantine.push(danglingUserText);
+      }
+      activeTurnUserBuffer = [];
+      aiTurnBuffer = [];
+      deliveredAiText = '';
+      lastCommittedUserText = '';
+      isInterruptedGeneration = false;
+      resetGateForNewTurn();
+
       sendToClient({ type: 'reconnecting' });
       scheduleReconnect();
     });
@@ -526,7 +598,7 @@ wss.on('connection', (clientWs) => {
     if (isBinary) {
       audioChunkCount++;
       if (audioChunkCount % 40 === 0) {
-        console.log(`[AUDIO IN] ${audioChunkCount} chunks received from browser so far`);
+        console.log(`[AUDIO IN] ${audioChunkCount} chunks received from browser (dropped while disconnected: ${droppedAudioChunkCount})`);
       }
       if (geminiWs && isGeminiReady && geminiWs.readyState === WebSocket.OPEN) {
         const buf = Buffer.isBuffer(message) ? message : Buffer.from(message);
@@ -537,6 +609,11 @@ wss.on('connection', (clientWs) => {
             }
           })
         );
+      } else {
+        droppedAudioChunkCount++;
+        if (droppedAudioChunkCount % 20 === 1) {
+          console.warn(`[AUDIO DROPPED] Gemini not connected/ready. Dropped ${droppedAudioChunkCount} chunks so far. (Not buffering stale disconnected audio).`);
+        }
       }
       return;
     }
