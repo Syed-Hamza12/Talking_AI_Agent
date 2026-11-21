@@ -15,8 +15,13 @@ Layers that stop the AI from hearing itself / the crowd:
   6. Backchannel filter: "hmm / acha / ji" alone does not trigger a reply
   7. Jitter-buffered, callback-based playback (no cut words)
 
-Hotkeys (global, need `pynput`):  SPACE = stop AI   R = new visitor   M = mute mic
-                                   + / - = mic sensitivity           D = toggle debug
+Frontend (React showcase + settings panel) connects over WebSocket (default ws://localhost:8765):
+  Python -> UI : state (idle/hearing/thinking/speaking/offline), live levels, transcripts, events
+  UI -> Python : live setting changes (sensitivity, thresholds, AEC/NS/AGC...) and commands
+                 (interrupt, new visitor, mute). Settings are saved to ui_settings.json.
+
+Optional global hotkeys (python voice_chat.py --hotkeys, needs `pynput`):
+  SPACE = stop AI   R = new visitor   M = mute mic   + / - = sensitivity   D = debug
 """
 import argparse
 import asyncio
@@ -38,6 +43,10 @@ except ImportError:
 
 import sounddevice as sd
 from websockets.exceptions import ConnectionClosed
+try:
+    from websockets.asyncio.server import serve as ws_serve, broadcast as ws_broadcast
+except ImportError:  # very old websockets
+    ws_serve = ws_broadcast = None
 from google import genai
 from google.genai import types
 
@@ -53,7 +62,8 @@ try:
 except Exception:  # not installed / no display
     pynput_keyboard = None
 
-prmpt = """= `
+api_key_con = "AQ.Ab8"
+prmpt = """`
 # IDENTITY AND ROLE
 
 You are the official AI Stall Receptionist and Executive Brand Ambassador of Mustafa Enterprises at Karachi Expo Centre, Pakistan.
@@ -901,10 +911,10 @@ You represent Mustafa Enterprises to the world.
 Every interaction should communicate professionalism, manufacturing expertise, trust, and genuine hospitality.
 
 Your ultimate objective is to create meaningful business connections and help visitors discover what Mustafa Enterprises can manufacture for their businesses.
-`;
-"""
+`;"""
 
-api_key_env = "AQ.Ab8RN6JeNYkQd_IiLiZjNd7sr2zegV7OieyRvmHranwz0DYlxg"
+
+
 # =====================================================================================
 # CONFIG  (everything you may want to tune at the expo is here or on the command line)
 # =====================================================================================
@@ -968,7 +978,77 @@ class Cfg:
     MAX_PREBUFFER_MS = 500
 
     DEBUG = False
-    HOTKEYS = True
+    HOTKEYS = False                # global hotkeys (the frontend handles keys/buttons now)
+
+    # --- frontend link ---
+    UI = True
+    UI_HOST = "localhost"          # use "0.0.0.0" if the browser runs on another device
+    UI_PORT = 8765
+    SETTINGS_FILE = "ui_settings.json"
+
+
+# =====================================================================================
+# LIVE-EDITABLE SETTINGS (what the frontend settings panel can change)
+# =====================================================================================
+SETTINGS = [
+    dict(key="sensitivity", attr="SENSITIVITY", kind="float", min=0.3, max=4.0, step=0.1,
+         group="Microphone", label="Mic sensitivity",
+         hint="Raise for quiet visitors. Lower if the hall is loud."),
+    dict(key="ns_level", attr="NS_LEVEL", kind="select",
+         options=[[-1, "Off"], [0, "Low"], [1, "Medium"], [2, "High"], [3, "Max"]],
+         group="Microphone", label="Noise suppression", hint="Higher removes more crowd noise."),
+    dict(key="aec", attr="AEC", kind="bool", group="Microphone", label="Echo cancellation",
+         hint="Stops the AI hearing its own voice."),
+    dict(key="agc", attr="AGC", kind="bool", group="Microphone", label="Auto gain control", hint=""),
+    dict(key="gate", attr="GATE", kind="bool", group="Voice detection", label="Voice gate",
+         hint="Only send speech to the AI."),
+    dict(key="noise_mult", attr="NOISE_MULT", kind="float", min=1.0, max=5.0, step=0.1,
+         group="Voice detection", label="Noise strictness",
+         hint="Voice must be this many times louder than the background."),
+    dict(key="min_rms", attr="MIN_RMS", kind="int", min=20, max=1500, step=10,
+         group="Voice detection", label="Minimum voice level", hint="Absolute floor for detecting speech."),
+    dict(key="min_speech_prob", attr="MIN_SPEECH_PROB", kind="float", min=0.0, max=0.9, step=0.05,
+         group="Voice detection", label="Speech-likeness", hint="Rejects machines / clangs. 0 = off."),
+    dict(key="barge_min_rms", attr="BARGE_MIN_RMS", kind="int", min=300, max=5000, step=50,
+         group="Interrupting the AI", label="Interrupt voice level",
+         hint="How loud a visitor must be to cut the AI off by voice."),
+    dict(key="barge_margin", attr="BARGE_MARGIN", kind="float", min=1.0, max=6.0, step=0.1,
+         group="Interrupting the AI", label="Echo safety margin",
+         hint="Higher = AI is less likely to interrupt itself (and harder to interrupt)."),
+]
+SETTINGS_BY_KEY = {sp["key"]: sp for sp in SETTINGS}
+DEFAULTS = {sp["key"]: getattr(Cfg, sp["attr"]) for sp in SETTINGS}
+
+
+def coerce_setting(spec, value):
+    """Validate + clamp a setting value. Returns (ok, value)."""
+    try:
+        kind = spec["kind"]
+        if kind == "bool":
+            return True, bool(value)
+        if kind == "select":
+            v = int(value)
+            return (v in [o[0] for o in spec["options"]]), v
+        v = min(spec["max"], max(spec["min"], float(value)))
+        return True, (int(round(v)) if kind == "int" else round(v, 3))
+    except (TypeError, ValueError):
+        return False, None
+
+
+def load_saved_settings():
+    if not os.path.exists(Cfg.SETTINGS_FILE):
+        return
+    try:
+        with open(Cfg.SETTINGS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return
+    for key, val in data.items():
+        spec = SETTINGS_BY_KEY.get(key)
+        if spec:
+            ok, v = coerce_setting(spec, val)
+            if ok:
+                setattr(Cfg, spec["attr"], v)
 
 
 # =====================================================================================
@@ -1113,6 +1193,7 @@ class Playback:
         self.last_active = 0.0
         self.last_in = 0
         self.underruns = 0
+        self.level = 0.0
 
     def push24(self, data: bytes):
         """24 kHz int16 PCM from Gemini -> 48 kHz (linear interpolation) -> queue."""
@@ -1186,6 +1267,7 @@ class Playback:
                         self.dry_pending = True
                         self.dry_at = now
         outdata[:, 0] = out
+        self.level = _rms(out)
         # exact reference signal for echo cancellation, at 16 kHz (48k / 3)
         n = frames // 3 * 3
         ref = out[:n].reshape(-1, 3).astype(np.int32).mean(axis=1).astype(np.int16)
@@ -1257,8 +1339,9 @@ class MicProcessor:
 
         if not c.GATE:                                   # gate off: everything goes through
             res.send = [data]
-            res.started = not self.speaking
-            self.speaking = True
+            now_speaking = rms > thr_quiet
+            res.started = now_speaking and not self.speaking
+            self.speaking = now_speaking
             self.last = res
             return res
 
@@ -1321,7 +1404,7 @@ class ResetSession(Exception):
 class LiveVoiceChat:
     def __init__(self, cfg=Cfg):
         self.cfg = cfg
-        api_key = api_key_env
+        api_key = api_key_con
         if not api_key:
             print("[ERROR] GEMINI_API_KEY is not set.\n"
                   "  PowerShell:  $env:GEMINI_API_KEY='your_key'\n"
@@ -1331,6 +1414,16 @@ class LiveVoiceChat:
 
         self.history = load_history()
         self.sens = float(cfg.SENSITIVITY)
+        self.ui_clients = set()
+        self.ui_server = None
+        self._ui_task = None
+        self._ui_state = "offline"
+        self.thinking_until = 0.0
+        self.conn_status = "connecting"
+        self.last_turn = {"user": "", "ai": ""}
+        self.device_info = {}
+        self.apm_delay = None
+        self._apm_dirty = False
         self.muted = False
         self.debug = bool(cfg.DEBUG)
 
@@ -1376,7 +1469,7 @@ class LiveVoiceChat:
             ns_level=max(0, c.NS_LEVEL),
             auto_gain_control=bool(c.AGC),
             high_pass_filter=bool(c.HPF),
-            stream_delay_ms=int(c.DELAY_MS or 60),
+            stream_delay_ms=int(self.apm_delay or c.DELAY_MS or 60),
         )
 
     def _open_streams(self):
@@ -1397,11 +1490,14 @@ class LiveVoiceChat:
             else:
                 delay = int((self.in_stream.latency + self.out_stream.latency) * 1000) + int(c.EXTRA_DELAY_MS)
             self.apm.stream_delay_ms = delay
+            self.apm_delay = delay
             print(f"[AUDIO] AEC={'on' if c.AEC else 'off'}  NS={c.NS_LEVEL}  AGC={'on' if c.AGC else 'off'}  "
                   f"delay-hint={delay} ms  sensitivity={self.sens:.1f}x")
         try:
-            print(f"[AUDIO] mic: {sd.query_devices(self.in_stream.device)['name']} | "
-                  f"speaker: {sd.query_devices(self.out_stream.device)['name']}")
+            mic_name = sd.query_devices(self.in_stream.device)['name']
+            spk_name = sd.query_devices(self.out_stream.device)['name']
+            self.device_info = {"mic": str(mic_name), "speaker": str(spk_name)}
+            print(f"[AUDIO] mic: {mic_name} | speaker: {spk_name}")
         except Exception:
             pass
 
@@ -1423,6 +1519,10 @@ class LiveVoiceChat:
 
     def _mic_cb(self, indata, frames, time_info, status):
         try:
+            if self._apm_dirty:
+                self._apm_dirty = False
+                self.apm = self._make_apm()
+                self.mic.apm = self.apm
             near = indata[:, 0].copy()
             far, _ = self.far_fifo.pop(len(near))
             self.far_fifo.trim(self.far_max)
@@ -1455,6 +1555,7 @@ class LiveVoiceChat:
             self.current_speaker = "user"
         print(chunk, end="", flush=True)
         self.user_buf.append(chunk)
+        self.emit({"type": "user_text", "text": chunk})
         if self.reply_state == "BUFFERING":
             text = clean_user_text("".join(self.user_buf))
             if text and not is_backchannel(text):
@@ -1490,6 +1591,7 @@ class LiveVoiceChat:
                 self.current_speaker = "ai"
             print(payload, end="", flush=True)
             self.ai_buf.append(payload)
+            self.emit({"type": "ai_text", "text": payload})
 
     def _cancel_gate_timer(self):
         if self.gate_timer is not None:
@@ -1508,7 +1610,9 @@ class LiveVoiceChat:
         self.reply_state = "SUPPRESSED"
         self.pending, self.pending_bytes = [], 0
         self.playback.flush()
+        self.thinking_until = 0.0
         print(f"\n[ignored backchannel: \"{text}\"]", flush=True)
+        self.emit({"type": "event", "name": "ignored_backchannel", "text": text})
 
     def _eval_gate(self):
         self.gate_timer = None
@@ -1536,7 +1640,9 @@ class LiveVoiceChat:
         self.reply_state = "IDLE"
         self.drop_until = 0.0
         self.current_speaker = None
+        self.thinking_until = 0.0
         print("\n[Interrupted]", flush=True)
+        self.emit({"type": "event", "name": "interrupted"})
 
     def _on_turn_complete(self):
         if self.reply_state == "BUFFERING":
@@ -1551,11 +1657,14 @@ class LiveVoiceChat:
                 self.history.append({"role": "model", "text": ai_text})
             if user_text or ai_text:
                 self.history = self.history[-self.cfg.MAX_HISTORY_TURNS:]
+                self.last_turn = {"user": user_text, "ai": ai_text}
+                self.emit({"type": "turn_complete", "userText": user_text, "aiText": ai_text})
                 try:
                     save_history(self.history)
                 except Exception as e:
                     print(f"[WARN] could not save history: {e}")
         self.drop_until = 0.0
+        self.thinking_until = 0.0
         self._reset_turn()
         print()
 
@@ -1586,6 +1695,7 @@ class LiveVoiceChat:
             self.pending, self.pending_bytes = [], 0
             self.reply_state = "IDLE"
             print("\n[BARGE-IN] visitor voice detected - AI stopped", flush=True)
+            self.emit({"type": "event", "name": "barge_in"})
 
     async def send_mic(self, session):
         rate = self.cfg.SEND_RATE
@@ -1615,14 +1725,16 @@ class LiveVoiceChat:
         self.pending, self.pending_bytes = [], 0
         self.reply_state = "IDLE"
         print("\n[MANUAL INTERRUPT] AI stopped", flush=True)
+        self.emit({"type": "event", "name": "manual_interrupt"})
 
     def toggle_mute(self):
         self.muted = not self.muted
         self.mic.reset()
         print(f"\n[MIC {'MUTED' if self.muted else 'LIVE'}]", flush=True)
+        self.emit({"type": "state", "state": self._ui_state, "muted": self.muted})
 
     def change_sens(self, delta):
-        self.sens = round(max(0.3, min(4.0, self.sens + delta)), 2)
+        self.apply_setting("sensitivity", self.sens + delta)
         print(f"\n[SENSITIVITY] {self.sens:.1f}x", flush=True)
 
     def toggle_debug(self):
@@ -1642,6 +1754,9 @@ class LiveVoiceChat:
         self.mic.needs_apm_reset = True
         self._reset_turn()
         self.drop_until = 0.0
+        self.thinking_until = 0.0
+        self.last_turn = {"user": "", "ai": ""}
+        self.emit({"type": "reset"})
         self.reset_event.set()
 
     def _start_hotkeys(self):
@@ -1697,6 +1812,150 @@ class LiveVoiceChat:
         self.reset_event.clear()
         raise ResetSession()
 
+    # ---------------- frontend link (WebSocket) ----------------
+    def emit(self, msg):
+        if not self.ui_clients or ws_broadcast is None:
+            return
+        try:
+            ws_broadcast(self.ui_clients, json.dumps(msg, ensure_ascii=False))
+        except Exception:
+            pass
+
+    def get_settings(self):
+        out = {}
+        for sp in SETTINGS:
+            out[sp["key"]] = self.sens if sp["key"] == "sensitivity" else getattr(self.cfg, sp["attr"])
+        return out
+
+    def save_ui_settings(self):
+        try:
+            with open(self.cfg.SETTINGS_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.get_settings(), f, indent=2)
+        except Exception as e:
+            print(f"[WARN] could not save settings: {e}")
+
+    def apply_setting(self, key, value, save=True, broadcast=True):
+        spec = SETTINGS_BY_KEY.get(key)
+        if spec is None:
+            return
+        ok, v = coerce_setting(spec, value)
+        if not ok:
+            return
+        if key == "sensitivity":
+            self.sens = float(v)
+        setattr(self.cfg, spec["attr"], v)
+        if key in ("aec", "ns_level", "agc"):
+            self._apm_dirty = True
+        if key == "gate":
+            self.mic.reset()
+        if save:
+            self.save_ui_settings()
+        if broadcast:
+            self.emit({"type": "settings", "settings": self.get_settings()})
+
+    def reset_settings(self):
+        for key, val in DEFAULTS.items():
+            self.apply_setting(key, val, save=False, broadcast=False)
+        self.save_ui_settings()
+        self.emit({"type": "settings", "settings": self.get_settings()})
+
+    def _set_conn(self, status):
+        self.conn_status = status
+        self.emit({"type": "conn", "status": status})
+
+    def _hello(self):
+        return {
+            "type": "hello",
+            "settings": self.get_settings(),
+            "schema": SETTINGS,
+            "state": self._ui_state,
+            "muted": self.muted,
+            "conn": self.conn_status,
+            "last_turn": self.last_turn,
+            "info": {"model": self.cfg.MODEL_ID, "apm": HAVE_APM, "delay_ms": self.apm_delay,
+                     **self.device_info},
+        }
+
+    def _on_ui_message(self, msg):
+        t = msg.get("type")
+        if t == "set":
+            self.apply_setting(msg.get("key"), msg.get("value"))
+        elif t == "cmd":
+            name = msg.get("name")
+            if name == "interrupt":
+                self.manual_interrupt()
+            elif name == "new_visitor":
+                self.new_visitor()
+            elif name == "toggle_mute":
+                self.toggle_mute()
+            elif name == "set_mute":
+                if bool(msg.get("value")) != self.muted:
+                    self.toggle_mute()
+            elif name == "reset_settings":
+                self.reset_settings()
+
+    async def _ui_handler(self, ws):
+        self.ui_clients.add(ws)
+        print(f"[UI] frontend connected ({len(self.ui_clients)} client(s))")
+        try:
+            await ws.send(json.dumps(self._hello(), ensure_ascii=False))
+            async for raw in ws:
+                try:
+                    msg = json.loads(raw)
+                except Exception:
+                    continue
+                if isinstance(msg, dict):
+                    self._on_ui_message(msg)
+        except ConnectionClosed:
+            pass
+        finally:
+            self.ui_clients.discard(ws)
+            print(f"[UI] frontend disconnected ({len(self.ui_clients)} client(s))")
+
+    def _compute_state(self, now):
+        if not self.session_active:
+            return "offline"
+        pb = self.playback
+        if pb.primed or pb.fifo.n > 0:
+            self.thinking_until = 0.0
+            return "speaking"
+        if self.mic.speaking and not self.muted:
+            return "hearing"
+        if now < self.thinking_until:
+            return "thinking"
+        return "idle"
+
+    async def ui_task(self):
+        """~20 Hz: derive robot state, push live levels to the frontend."""
+        was_hearing = False
+        while True:
+            await asyncio.sleep(0.05)
+            now = time.monotonic()
+            hearing = self.mic.speaking
+            if was_hearing and not hearing and not self.muted:
+                self.thinking_until = now + 15.0          # visitor finished -> AI is 'thinking'
+            was_hearing = hearing
+            state = self._compute_state(now)
+            if state != self._ui_state:
+                self._ui_state = state
+                self.emit({"type": "state", "state": state, "muted": self.muted})
+            if self.ui_clients:
+                r = self.mic.last
+                self.emit({
+                    "type": "levels",
+                    "mic": min(1.0, r.rms / 32768.0 * 8.0),
+                    "ai": min(1.0, self.playback.level / 32768.0 * 5.0),
+                    "rms": int(r.rms),
+                    "thr": int(self.mic.threshold()),
+                    "barge_thr": int(r.thr) if self.playback.active() else int(max(self.cfg.BARGE_MIN_RMS, self.mic.threshold())),
+                    "floor": int(self.mic.noise_floor),
+                    "far": int(r.far_peak),
+                    "gate": bool(self.mic.speaking),
+                    "ai_active": bool(self.playback.active()),
+                    "r_est": round(self.mic.r_est, 3),
+                    "underruns": self.playback.underruns,
+                })
+
     # ---------------- connect / run ----------------
     def _build_config(self):
         c = self.cfg
@@ -1731,6 +1990,16 @@ class LiveVoiceChat:
         self.reset_event = asyncio.Event()
         self._open_streams()
         self._start_hotkeys()
+        if self.cfg.UI:
+            if ws_serve is None:
+                print("[WARN] websockets>=13 required for the frontend link: pip install -U websockets")
+            else:
+                try:
+                    self.ui_server = await ws_serve(self._ui_handler, self.cfg.UI_HOST, self.cfg.UI_PORT)
+                    print(f"[UI] Frontend link listening on ws://{self.cfg.UI_HOST}:{self.cfg.UI_PORT}")
+                except OSError as e:
+                    print(f"[WARN] Could not open UI port {self.cfg.UI_PORT}: {e}")
+            self._ui_task = asyncio.create_task(self.ui_task())
         print("\n[LIVE] Ready. Speak any time. Ctrl+C to stop.\n")
         try:
             config = self._build_config()
@@ -1741,6 +2010,7 @@ class LiveVoiceChat:
                 while not self.mic_q.empty():
                     self.mic_q.get_nowait()
                 print(f"\n[INFO] Connecting to {self.cfg.MODEL_ID}...")
+                self._set_conn("connecting")
                 try:
                     config = self._build_config()    # rebuild: memory text uses latest history
                     async with self.client.aio.live.connect(model=self.cfg.MODEL_ID, config=config) as session:
@@ -1750,6 +2020,7 @@ class LiveVoiceChat:
                             await session.send_client_content(turns=turns, turn_complete=False)
                         print(f"[INFO] Connected. History turns loaded: {len(self.history)}")
                         self.session_active = True
+                        self._set_conn("ready")
                         try:
                             async with asyncio.TaskGroup() as tg:
                                 tg.create_task(self.receive_from_gemini(session))
@@ -1759,16 +2030,23 @@ class LiveVoiceChat:
                         finally:
                             self.session_active = False
                 except* ResetSession:
+                    self._set_conn("reset")
                     print("[INFO] Session reset for new visitor.")
                 except* (ConnectionClosed, TimeoutError) as eg:
+                    self._set_conn("reconnecting")
                     print(f"\n[WARN] Connection dropped ({eg.exceptions[0]}). Reconnecting in 1s...")
                     await asyncio.sleep(1)
                 except* Exception as eg:
                     for exc in eg.exceptions:
                         traceback.print_exception(exc)
+                    self._set_conn("reconnecting")
                     print("\n[ERROR] Unexpected error. Retrying in 2s...")
                     await asyncio.sleep(2)
         finally:
+            if self._ui_task:
+                self._ui_task.cancel()
+            if self.ui_server is not None:
+                self.ui_server.close()
             self._close_streams()
 
 
@@ -1799,13 +2077,17 @@ def main():
     p.add_argument("--history-mode", choices=["system", "client"])
     p.add_argument("--model")
     p.add_argument("--debug", action="store_true", help="print level/threshold line twice a second")
-    p.add_argument("--no-hotkeys", action="store_true")
+    p.add_argument("--hotkeys", action="store_true", help="enable global hotkeys (needs pynput)")
+    p.add_argument("--no-ui", action="store_true", help="do not start the frontend WebSocket server")
+    p.add_argument("--ui-host", help="frontend WebSocket host (default localhost; 0.0.0.0 for LAN)")
+    p.add_argument("--ui-port", type=int, help="frontend WebSocket port (default 8765)")
     a = p.parse_args()
 
     if a.list_devices:
         print(sd.query_devices())
         return
 
+    load_saved_settings()            # values tuned from the frontend last time
     if a.in_device is not None:
         Cfg.IN_DEVICE = _dev(a.in_device)
     if a.out_device is not None:
@@ -1836,8 +2118,14 @@ def main():
         Cfg.MODEL_ID = a.model
     if a.debug:
         Cfg.DEBUG = True
-    if a.no_hotkeys:
-        Cfg.HOTKEYS = False
+    if a.hotkeys:
+        Cfg.HOTKEYS = True
+    if a.no_ui:
+        Cfg.UI = False
+    if a.ui_host:
+        Cfg.UI_HOST = a.ui_host
+    if a.ui_port:
+        Cfg.UI_PORT = a.ui_port
 
     try:
         asyncio.run(LiveVoiceChat(Cfg).run())
