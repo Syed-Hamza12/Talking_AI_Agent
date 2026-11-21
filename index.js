@@ -546,7 +546,7 @@ wss.on('connection', (clientWs) => {
 
         if (serverContent.turnComplete) {
           console.log(`[GEMINI EVENT] serverContent.turnComplete (isInterruptedGeneration: ${isInterruptedGeneration}, suppressInterruptedModelTurn: ${suppressInterruptedModelTurn})`);
-          
+
           if (isInterruptedGeneration || suppressInterruptedModelTurn) {
             // This turnComplete belongs to the TRUNCATED/INTERRUPTED model generation!
             // Commit whatever portion of the AI response was delivered before interruption.
