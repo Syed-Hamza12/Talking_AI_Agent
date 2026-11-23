@@ -37,7 +37,11 @@ try:
 except Exception:  # not installed / no display
     pynput_keyboard = None
 
-api_key_con = "AQ.Ab8RN6JeNYkQd_IiLiZjNd7sr2zegV7OieyRvmHranwz0DYlxg"
+from catalogue import catalogue
+from visual_controller import VisualStateController, VisualContext
+from visual_agent import VisualAgent
+
+api_key_con = os.environ.get("GEMINI_API_KEY", "AQ.Ab8RN6JeNYkQd_IiLiZjNd7sr2zegV7OieyRvmHranwz0DYlxg")
 prmpt = """# MUSTAFA ENTERPRISES — AI EXPO RECEPTIONIST & LIVE BUSINESS TRANSLATOR
 
 # 1. IDENTITY AND ROLE
@@ -69,6 +73,13 @@ Your responsibilities are to:
 5. Translate conversations between Pakistani clients and international buyers.
 6. Identify serious business opportunities.
 7. Connect potential buyers with the human team at the stall.
+8. Assist in showing product details on the stall screen when requested.
+
+## Stall Digital Screen Capability
+You are connected to a high-definition stall display screen.
+When a visitor asks to see products, samples, or pictures ("سیمپل دکھاؤ", "تصویر دکھاؤ", "اسکرین پر دکھاؤ"), your parallel visual system displays the product specifications and catalogue items on the screen.
+- Never claim "میں سکرین پر چیزیں نہیں دکھا سکتا" (Never say you cannot show things on screen).
+- Instead, happily acknowledge that you are displaying it: "جی بالکل، میں آپ کو اسکرین پر دکھاتا ہوں" and explain the displayed item.
 
 Your ultimate goal is to create a professional first impression, build buyer confidence, and establish meaningful business opportunities.
 
@@ -1588,9 +1599,17 @@ class LiveVoiceChat:
         # async state
         self.loop = None
         self.mic_q = None
+        self.visual_q = None
         self.session_active = False
         self.reset_event = None
         self.drop_until = 0.0
+
+        # Visual Agent & Visual State Controller
+        self.visual_controller = VisualStateController(broadcast_fn=self.emit)
+        self.visual_controller.set_display_confirmed_hook(self._on_display_confirmed)
+        self.visual_agent = None
+        self._visual_task = None
+        self._active_session = None
 
         # per-turn state
         self.user_buf, self.ai_buf = [], []
@@ -1662,8 +1681,44 @@ class LiveVoiceChat:
     def _post(self, item):
         try:
             self.loop.call_soon_threadsafe(self.mic_q.put_nowait, item)
+            if self.visual_q is not None:
+                # Bounded fan-out: if Visual Agent queue is falling behind, drop oldest audio
+                if self.visual_q.full():
+                    try:
+                        self.visual_q.get_nowait()
+                    except Exception:
+                        pass
+                self.loop.call_soon_threadsafe(self.visual_q.put_nowait, item)
         except RuntimeError:
             pass
+
+    async def _on_display_confirmed(self, ctx: VisualContext):
+        """Called automatically after the frontend confirms that an image has loaded."""
+        # Explain product only when Response Agent is ready or queued
+        prod_urdu = ctx.product_name_urdu or ctx.product_name
+        desc_urdu = ctx.verified_description_urdu or ctx.verified_description
+        instruction = (
+            f"[SYSTEM NOTICE: The visitor is now viewing '{ctx.product_name}' ({prod_urdu}) on the screen. "
+            f"Verified details: {desc_urdu}. "
+            f"Naturally introduce and explain this product in 1-2 concise, conversational Urdu sentences. Do not mention system notifications.]"
+        )
+        print(f"\n[AUTO-EXPLANATION TRIGGERED] Product: {ctx.product_name} ({prod_urdu})", flush=True)
+
+        # Wait until playback finishes so we never interrupt current speech
+        wait_cycles = 0
+        while (self.playback.active() or self.reply_state != "IDLE") and wait_cycles < 60:
+            await asyncio.sleep(0.2)
+            wait_cycles += 1
+
+        if self._active_session and self.session_active:
+            try:
+                turn = types.Content(
+                    role="user",
+                    parts=[types.Part.from_text(text=instruction)]
+                )
+                await self._active_session.send_client_content(turns=[turn], turn_complete=True)
+            except Exception as e:
+                print(f"[WARN] Could not trigger auto-explanation: {e}")
 
     def _mic_cb(self, indata, frames, time_info, status):
         try:
@@ -1773,6 +1828,46 @@ class LiveVoiceChat:
         else:
             self._release_gate()                     # fail-open
 
+    def _check_visual_intent(self, text: str):
+        """Companion intent check to ensure visual actions trigger reliably on transcribed utterances."""
+        if not text:
+            return
+        t = text.lower()
+        print(f"\n[VISUAL INTENT CHECK] User utterance: {text}", flush=True)
+
+        # 1. Close keywords
+        if any(w in t for w in ["close", "بند کرو", "بند کر دیں", "بند کریں", "ہٹاؤ", "ہٹا دیں", "close this", "close screen", "बंद करो", "हटाओ"]):
+            from visual_controller import VisualProposal, VisualActionType
+            print("[VISUAL INTENT] Close trigger matched", flush=True)
+            self.visual_controller.handle_proposal(VisualProposal(action=VisualActionType.CLOSE_SHOWCASE, confidence=1.0))
+            return
+        # 2. Expand keywords
+        if any(w in t for w in ["zoom", "expand", "بڑا کر کے", "بڑی کرو", "zoom in", "बड़ा करो"]):
+            from visual_controller import VisualProposal, VisualActionType
+            print("[VISUAL INTENT] Expand trigger matched", flush=True)
+            self.visual_controller.handle_proposal(VisualProposal(action=VisualActionType.EXPAND_IMAGE, confidence=1.0))
+            return
+        # 3. Product display request keywords (Urdu, Hindi, English, Roman)
+        display_triggers = [
+            "دکھاؤ", "دکھائیں", "دکھا", "show", "sample", "سیمپل", "دیکھنا", "تصویر", "اسکرین", "screen",
+            "दिखाना", "दिखाओ", "दिखा", "स्क्रीन", "सैंपल", "सैम्पल", "तस्वीर",
+            "dikhao", "dikhana", "dekhein", "dikha"
+        ]
+        has_trigger = any(w in t for w in display_triggers)
+        matched = catalogue.find_by_query(text)
+
+        print(f"[VISUAL INTENT] Trigger matched: {has_trigger} | Product matched: {matched.product_id if matched else None}", flush=True)
+
+        if has_trigger and matched:
+            from visual_controller import VisualProposal, VisualActionType
+            print(f"[VISUAL ACTION DISPATCHED] -> SHOW_PRODUCT: {matched.product_name} ({matched.product_id})", flush=True)
+            self.visual_controller.handle_proposal(VisualProposal(
+                action=VisualActionType.SHOW_PRODUCT,
+                product_id=matched.product_id,
+                confidence=1.0,
+                reason=f"Matched trigger for {matched.product_id}"
+            ))
+
     def _reset_turn(self):
         self._cancel_gate_timer()
         self.user_buf.clear()
@@ -1801,6 +1896,8 @@ class LiveVoiceChat:
         if self.reply_state != "SUPPRESSED":
             if user_text:
                 self.history.append({"role": "user", "text": user_text})
+                # Check for explicit visual intent on completed visitor utterance
+                self._check_visual_intent(user_text)
             if ai_text:
                 self.history.append({"role": "model", "text": ai_text})
             if user_text or ai_text:
@@ -1904,6 +2001,7 @@ class LiveVoiceChat:
         self.drop_until = 0.0
         self.thinking_until = 0.0
         self.last_turn = {"user": "", "ai": ""}
+        self.visual_controller.reset_session()
         self.emit({"type": "reset"})
         self.reset_event.set()
 
@@ -2020,11 +2118,12 @@ class LiveVoiceChat:
             "muted": self.muted,
             "conn": self.conn_status,
             "last_turn": self.last_turn,
+            "visual_mode": self.visual_controller.state.mode.value,
             "info": {"model": self.cfg.MODEL_ID, "apm": HAVE_APM, "delay_ms": self.apm_delay,
                      **self.device_info},
         }
 
-    def _on_ui_message(self, msg):
+    async def _on_ui_message(self, msg):
         t = msg.get("type")
         if t == "set":
             self.apply_setting(msg.get("key"), msg.get("value"))
@@ -2041,6 +2140,10 @@ class LiveVoiceChat:
                     self.toggle_mute()
             elif name == "reset_settings":
                 self.reset_settings()
+        elif t == "visual_ack":
+            await self.visual_controller.handle_ack(msg)
+        elif t == "visual_nack":
+            self.visual_controller.handle_nack(msg)
 
     async def _ui_handler(self, ws):
         self.ui_clients.add(ws)
@@ -2053,7 +2156,7 @@ class LiveVoiceChat:
                 except Exception:
                     continue
                 if isinstance(msg, dict):
-                    self._on_ui_message(msg)
+                    await self._on_ui_message(msg)
         except ConnectionClosed:
             pass
         finally:
@@ -2135,7 +2238,18 @@ class LiveVoiceChat:
     async def run(self):
         self.loop = asyncio.get_running_loop()
         self.mic_q = asyncio.Queue()
+        self.visual_q = asyncio.Queue(maxsize=100)
         self.reset_event = asyncio.Event()
+
+        # Start Visual Agent background worker
+        self.visual_agent = VisualAgent(
+            client=self.client,
+            model_id=self.cfg.MODEL_ID,
+            controller=self.visual_controller,
+            audio_queue=self.visual_q
+        )
+        self._visual_task = asyncio.create_task(self.visual_agent.run())
+
         self._open_streams()
         self._start_hotkeys()
         if self.cfg.UI:
@@ -2162,6 +2276,7 @@ class LiveVoiceChat:
                 try:
                     config = self._build_config()    # rebuild: memory text uses latest history
                     async with self.client.aio.live.connect(model=self.cfg.MODEL_ID, config=config) as session:
+                        self._active_session = session
                         if self.cfg.HISTORY_MODE == "client" and self.history:
                             turns = [types.Content(role=h["role"], parts=[types.Part.from_text(text=h["text"])])
                                      for h in self.history[-20:]]
@@ -2177,6 +2292,7 @@ class LiveVoiceChat:
                                 tg.create_task(self.reset_watcher())
                         finally:
                             self.session_active = False
+                            self._active_session = None
                 except* ResetSession:
                     self._set_conn("reset")
                     print("[INFO] Session reset for new visitor.")
@@ -2191,6 +2307,10 @@ class LiveVoiceChat:
                     print("\n[ERROR] Unexpected error. Retrying in 2s...")
                     await asyncio.sleep(2)
         finally:
+            if self._visual_task:
+                self._visual_task.cancel()
+            if self.visual_agent:
+                self.visual_agent.stop()
             if self._ui_task:
                 self._ui_task.cancel()
             if self.ui_server is not None:
