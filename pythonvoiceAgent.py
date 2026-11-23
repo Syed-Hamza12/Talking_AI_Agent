@@ -42,6 +42,7 @@ from visual_controller import VisualStateController, VisualContext
 from visual_agent import VisualAgent
 
 api_key_con = os.environ.get("GEMINI_API_KEY", "AQ.Ab8RN6JeNYkQd_IiLiZjNd7sr2zegV7OieyRvmHranwz0DYlxg")
+visual_api_key_con = os.environ.get("VISUAL_GEMINI_API_KEY", "AQ.Ab8RN6Jh1e2DCayd20RHIajKVerDzAAG57Htn-_NtSnjwBg47w")
 prmpt = """# MUSTAFA ENTERPRISES — AI EXPO RECEPTIONIST & LIVE BUSINESS TRANSLATOR
 
 # 1. IDENTITY AND ROLE
@@ -2241,9 +2242,10 @@ class LiveVoiceChat:
         self.visual_q = asyncio.Queue(maxsize=100)
         self.reset_event = asyncio.Event()
 
-        # Start Visual Agent background worker
+        # Start Visual Agent background worker (with dedicated client/API key if provided)
+        visual_client = genai.Client(api_key=visual_api_key_con, http_options={"api_version": "v1beta"})
         self.visual_agent = VisualAgent(
-            client=self.client,
+            client=visual_client,
             model_id=self.cfg.MODEL_ID,
             controller=self.visual_controller,
             audio_queue=self.visual_q
