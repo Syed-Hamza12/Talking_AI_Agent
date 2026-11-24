@@ -4,7 +4,8 @@ Defines approved product categories, verified product metadata, and asset refere
 Only registered, approved images may be displayed on the client showcase.
 """
 
-from typing import List, Optional, Dict, Any
+import re
+from typing import List, Optional, Dict
 from pydantic import BaseModel, Field
 
 
@@ -67,9 +68,10 @@ CATALOGUE_DATA: List[Product] = [
         product_name_urdu="اصلی لیدر بیلٹس",
         category="Belts",
         keywords=[
-            "leather belt", "leather belts", "genuine leather", "formal belt", "casual belt",
-            "بیلٹ", "چمڑے کی بیلٹ", "لیدر بیلٹ", "چمڑا", "لیڈر بیلٹ", "لیزر بیلٹ",
-            "लेदर बेल्ट", "बेल्ट", "लेदर", "चमड़े की बेल्ट", "लेदर बेल्ट्स"
+            "leather belt", "leather belts", "genuine leather", "formal belt", "formal belts",
+            "casual belt", "casual belts", "belt", "belts", "leather",
+            "بیلٹ", "بیلٹس", "چمڑے کی بیلٹ", "لیدر بیلٹ", "چمڑا", "لیڈر بیلٹ", "لیزر بیلٹ",
+            "लेदर बेल्ट", "बेल्ट", "लेदर", "चमड़े की बेल्ट", "लेदर बेल्ट्स", "बैल्ट", "बैल्ट्स"
         ],
         verified_description="Premium full-grain and top-grain leather belts with custom zinc alloy buckles for formal and casual wear. Manufactured for export and private labels.",
         verified_description_urdu="اعلیٰ کوالٹی اصلی چمڑے کی باضابطہ اور کیژول بیلٹس، مضبوط بکلز اور پائیدار فنشنگ کے ساتھ برآمدی معیار پر تیار کی جاتی ہیں۔",
@@ -79,7 +81,7 @@ CATALOGUE_DATA: List[Product] = [
                 title="Classic Formal Leather Belt",
                 description="Top-grain black leather belt with brushed silver buckle.",
                 relative_path="/catalogue/leather_belts/classic_black.jpg",
-                is_available=True  # Ready for image asset drop-in
+                is_available=True
             ),
             CatalogueImage(
                 image_id="leather_belt_brown",
@@ -96,8 +98,8 @@ CATALOGUE_DATA: List[Product] = [
         product_name_urdu="ریورسیبل لیدر بیلٹس",
         category="Belts",
         keywords=[
-            "reversible belt", "reversible", "dual color belt", "two in one belt",
-            "ریورسیبل بیلٹ", "دونوں طرف کی بیلٹ", "ٹو ان ون",
+            "reversible belt", "reversible belts", "reversible", "dual color belt", "two in one belt",
+            "ریورسیبل بیلٹ", "ریورسیبل بیلٹس", "دونوں طرف کی بیلٹ", "ٹو ان ون",
             "रिवर्सिबल बेल्ट", "रिवर्सिबल"
         ],
         verified_description="Dual-sided leather belts featuring a precision 360-degree twist buckle mechanism (black and brown sides in one belt).",
@@ -118,7 +120,8 @@ CATALOGUE_DATA: List[Product] = [
         product_name_urdu="فیشن پی یو اور گرلز بیلٹس",
         category="Belts",
         keywords=[
-            "pu belt", "fashion belt", "girls belt", "ladies belt", "skinny belt", "synthetic leather",
+            "pu belt", "pu belts", "fashion belt", "fashion belts", "girls belt", "girls belts",
+            "ladies belt", "ladies belts", "skinny belt", "synthetic leather",
             "پی یو بیلٹ", "لیڈیز بیلٹ", "گرلز بیلٹ", "فیشن بیلٹ"
         ],
         verified_description="High-grade synthetic polyurethane (PU) fashion belts in various widths, textures, and contemporary buckle finishes for women's and girls' apparel.",
@@ -139,9 +142,12 @@ CATALOGUE_DATA: List[Product] = [
         product_name_urdu="سلیکون ڈِپ ڈرا کورڈز",
         category="Drawcords & Trims",
         keywords=[
-            "silicone drawcord", "silicone dipped", "rubber tip cord", "hoodie string", "sweatpant cord",
-            "سلیکون ڈرا کارڈ", "سلیکون ڈِپ", "ہوڈی کی ڈوری", "ڈوری",
-            "सिलिकॉन ड्रॉकार्ड", "ड्रॉकार्ड", "डोरी"
+            "silicone drawcord", "silicone drawcords", "silicone dipped", "rubber tip cord",
+            "hoodie string", "hoodie strings", "sweatpant cord", "silicone",
+            "drawcord", "drawcords", "draw card", "draw cards", "draw cord", "draw cords",
+            "tipping", "drawcard", "drawcards",
+            "سلیکون ڈرا کارڈ", "سلیکون ڈِپ", "ہوڈی کی ڈوری", "ڈوری", "ڈرا کارڈ", "ٹپنگ",
+            "सिलिकॉन ड्रॉकार्ड", "ड्रॉकार्ड", "डोरी", "ड्रा कार्ड", "टिपिंग", "टेपिंग"
         ],
         verified_description="Braided polyester and cotton drawcords with seamless matte silicone-dipped ends. Water-resistant, flexible, and snag-free for hoodies and activewear.",
         verified_description_urdu="ہوڈیز اور ٹریک سوٹس کے لیے سلیکون ڈِپ ڈوری، ہموار اور میٹ فنشنگ کے ساتھ جو دھلائی میں خراب نہیں ہوتی۔",
@@ -161,8 +167,11 @@ CATALOGUE_DATA: List[Product] = [
         product_name_urdu="میٹل ٹپ ڈرا کورڈز اور ایگلٹس",
         category="Drawcords & Trims",
         keywords=[
-            "metal tip", "metal aglet", "metal drawcord", "brass tip cord", "branded aglets",
-            "میٹل ٹپ", "میٹل ایگلٹ", "لوہے والی ٹپ", "پیتل کی ٹپ"
+            "metal tip", "metal tips", "metal aglet", "metal aglets", "metal drawcord", "metal drawcords",
+            "brass tip cord", "branded aglets", "metal", "metal tipping", "metal draw card",
+            "drawcord metal", "aglet", "aglets",
+            "میٹل ٹپ", "میٹل ایگلٹ", "لوہے والی ٹپ", "پیتل کی ٹپ", "میٹل", "دھاتی ٹپ",
+            "मेटल टिप", "मेटल", "एगलेट", "धातु की टिप", "मेटल टिपिंग"
         ],
         verified_description="Heavy-duty drawcords with engraved or smooth metal aglets in gunmetal, chrome, antique brass, and matte black electroplated finishes.",
         verified_description_urdu="میٹل ایگلٹس اور دھاتی ٹپس کے ساتھ پائیدار ڈوری، برانڈڈ لوگو اور مختلف الیکٹروپلیٹڈ رنگوں میں دستیاب۔",
@@ -182,8 +191,10 @@ CATALOGUE_DATA: List[Product] = [
         product_name_urdu="پلاسٹک ٹپ ڈرا کورڈز",
         category="Drawcords & Trims",
         keywords=[
-            "plastic tip", "heat shrink cord", "clear aglet", "standard drawcord",
-            "پلاسٹک ٹپ", "پلاسٹک ایگلٹ", "سادہ ڈوری"
+            "plastic tip", "plastic tips", "heat shrink cord", "clear aglet", "clear aglets",
+            "standard drawcord", "plastic drawcord", "plastic drawcords", "plastic", "plastic tipping",
+            "پلاسٹک ٹپ", "پلاسٹک ایگلٹ", "سادہ ڈوری", "پلاسٹک",
+            "प्लास्टिक टिप", "प्लास्टिक", "प्लास्टिक टिपिंग"
         ],
         verified_description="Standard and heat-sealed clear or color-matched plastic aglet drawcords for sportswear, joggers, and casual garments.",
         verified_description_urdu="اسپورٹس وئیر اور جوگرز کے لیے معیاری ہیٹ سیل پلاسٹک ٹپ ڈوری، ہلکی اور پائیدار۔",
@@ -203,8 +214,9 @@ CATALOGUE_DATA: List[Product] = [
         product_name_urdu="ویبنگ بیلٹس اور انڈسٹریل ٹیپ",
         category="Webbing",
         keywords=[
-            "webbing belt", "canvas belt", "tactical belt", "military belt", "nylon tape", "polyester webbing",
-            "ویبنگ بیلٹ", "کینوس بیلٹ", "نائیلون پٹی", "فوجی بیلٹ"
+            "webbing belt", "webbing belts", "canvas belt", "canvas belts", "tactical belt", "tactical belts",
+            "military belt", "military belts", "nylon tape", "polyester webbing", "webbing",
+            "ویبنگ بیلٹ", "ویبنگ بیلٹس", "کینوس بیلٹ", "نائیلون پٹی", "فوجی بیلٹ"
         ],
         verified_description="Heavy-duty woven polypropylene, polyester, and nylon webbing belts with quick-release or D-ring buckles, plus industrial harness tapes.",
         verified_description_urdu="مضبوط نائیلون اور پولیسٹر ویبنگ بیلٹس، ملٹری اور اسپورٹس اسٹائل کوئیک ریلیز بکلز اور انڈسٹریل پٹی۔",
@@ -219,6 +231,12 @@ CATALOGUE_DATA: List[Product] = [
         ]
     ),
 ]
+
+
+def _contains_term(text: str, term: str) -> bool:
+    """Matches whole words/phrases bounded by whitespace or punctuation across scripts."""
+    pattern = r"(?:^|[\s.,!?؟،۔'\"()\-/:;])" + re.escape(term) + r"(?:$|[\s.,!?؟،۔'\"()\-/:;])"
+    return re.search(pattern, text) is not None
 
 
 class CatalogueRegistry:
@@ -245,21 +263,31 @@ class CatalogueRegistry:
         return any(img.image_id == image_id for img in prod.images)
 
     def find_by_query(self, query: str) -> Optional[Product]:
-        """Simple fuzzy/keyword match against product names and keywords."""
+        """Matches against product names and keywords using word boundaries, ranking by specificity."""
         if not query:
             return None
         q = query.lower()
+
+        best_match = None
+        best_len = 0
+
         for prod in self._products_list:
-            if prod.product_id in q or prod.product_name.lower() in q:
+            if _contains_term(q, prod.product_id):
                 return prod
+
+            pname = prod.product_name.lower()
+            if _contains_term(q, pname):
+                score = len(pname)
+                if score > best_len:
+                    best_match, best_len = prod, score
+
             for kw in prod.keywords:
-                if kw in q:
-                    return prod
-        # General product terms fallback to primary flagship product (leather_belts)
-        general_terms = ["product", "products", "item", "items", "sample", "samples", "تصویر", "تصاویر", "پروڈکٹ", "پروڈکٹس", "سیمپل", "سیمپلز", "तस्वीर", "तस्वीरें", "सैंपल", "सैम्पल", "प्रोडक्ट"]
-        if any(term in q for term in general_terms):
-            return self._products_list[0]
-        return None
+                if _contains_term(q, kw):
+                    score = len(kw)
+                    if score > best_len:
+                        best_match, best_len = prod, score
+
+        return best_match
 
     def export_summary_for_agent(self) -> str:
         """Compact summary of products, approved IDs, and descriptions for the Visual Agent."""

@@ -1,13 +1,15 @@
 """Central Visual State Controller for the AI Receptionist.
 
-Owns the visual display lifecycle, state versioning, request deduplication,
-monotonic ordering, and ACK/NACK confirmation handshake with the frontend.
+Maintains a global CURRENT_SCREEN_STATE dictionary as the single source of truth
+for what is physically displayed on the stall screen, manages state versioning,
+shown-product history, 30s auto-wipeout timer, and ACK/NACK confirmation.
 """
 
+import asyncio
 import time
 import uuid
 from enum import Enum
-from typing import Optional, Dict, Any, Callable, Awaitable
+from typing import Optional, Dict, Any, Callable, Awaitable, List
 from pydantic import BaseModel, Field
 from catalogue import catalogue, Product, CatalogueImage
 
@@ -65,15 +67,68 @@ class VisualState(BaseModel):
     display_confirmed_at: Optional[float] = None
 
 
+# =====================================================================================
+# GLOBAL VISUAL CONTEXT (Single Source of Truth for the Live Response Agent)
+# =====================================================================================
+CURRENT_SCREEN_STATE: Dict[str, Any] = {
+    "mode": VisualMode.HIDDEN.value,
+    "product_id": None,
+    "product_name": None,
+    "product_name_urdu": None,
+    "image_id": None,
+    "image_title": None,
+    "image_description": None,
+    "verified_description_urdu": None,
+    "display_confirmed": False,
+    "shown_products": [],
+    "last_event_reason": "startup",
+    "updated_at": time.time(),
+}
+
+
+def format_screen_state_prompt() -> str:
+    """Formats CURRENT_SCREEN_STATE into a compact ground-truth notice for Gemini."""
+    s = CURRENT_SCREEN_STATE
+    shown = ", ".join(s["shown_products"]) if s["shown_products"] else "none"
+    if s["mode"] == VisualMode.HIDDEN.value or not s["product_id"]:
+        return (
+            f"[LIVE SCREEN STATE] Screen is currently EMPTY / HIDDEN (reason: {s['last_event_reason']}). "
+            f"No product image is visible on screen right now. "
+            f"Products already shown to this visitor: [{shown}]. "
+            f"If the visitor asks to see any product, you MUST call `show_product(product_id)` first."
+        )
+    img_detail = ""
+    if s["image_title"] or s["image_description"]:
+        img_detail = f" | Displayed photo: {s['image_title'] or ''} — {s['image_description'] or ''}"
+    status_label = "CONFIRMED VISIBLE" if s["display_confirmed"] else "DISPATCHED TO SCREEN"
+    return (
+        f"[LIVE SCREEN STATE] Screen mode: {s['mode']} ({status_label}). "
+        f"Currently showing on screen: '{s['product_name']}' / '{s['product_name_urdu']}' "
+        f"(product_id: '{s['product_id']}'){img_detail}. "
+        f"Products already shown to this visitor: [{shown}]. "
+        f"CRITICAL: If the visitor asks for a different product or says the current image is not what they asked for, "
+        f"call `show_product(product_id)` immediately to switch the screen."
+    )
+
+
 class VisualStateController:
     """Central authority controlling visual state transitions and client sync."""
 
-    def __init__(self, broadcast_fn: Optional[Callable[[Dict[str, Any]], None]] = None):
+    def __init__(
+        self,
+        broadcast_fn: Optional[Callable[[Dict[str, Any]], None]] = None,
+        auto_close_seconds: float = 30.0,
+    ):
         self._broadcast = broadcast_fn
+        self.auto_close_seconds = float(auto_close_seconds)
         self.session_id: str = str(uuid.uuid4())
         self.state: VisualState = VisualState()
+        self.shown_products: List[str] = []
         self._on_display_confirmed_hook: Optional[Callable[[VisualContext], Awaitable[None]]] = None
+        self._on_state_changed_hook: Optional[Callable[[Dict[str, Any]], None]] = None
         self._explanation_pending_lock: bool = False
+        self._auto_close_handle: Optional[asyncio.TimerHandle] = None
+        self._sync_global_state("init")
 
     def set_broadcast_fn(self, fn: Callable[[Dict[str, Any]], None]):
         self._broadcast = fn
@@ -81,9 +136,65 @@ class VisualStateController:
     def set_display_confirmed_hook(self, hook: Callable[[VisualContext], Awaitable[None]]):
         self._on_display_confirmed_hook = hook
 
+    def set_state_changed_hook(self, hook: Callable[[Dict[str, Any]], None]):
+        """Registers a callback fired whenever CURRENT_SCREEN_STATE changes."""
+        self._on_state_changed_hook = hook
+
+    def _sync_global_state(self, reason: str, notify_agent: bool = False):
+        """Updates the global CURRENT_SCREEN_STATE dictionary and optionally notifies Gemini."""
+        ctx = self.state.displayed_context or self.state.requested_context
+        CURRENT_SCREEN_STATE.update({
+            "mode": self.state.mode.value,
+            "product_id": ctx.product_id if ctx else None,
+            "product_name": ctx.product_name if ctx else None,
+            "product_name_urdu": ctx.product_name_urdu if ctx else None,
+            "image_id": ctx.image_id if ctx else None,
+            "image_title": ctx.image_title if ctx else None,
+            "image_description": ctx.image_description if ctx else None,
+            "verified_description_urdu": ctx.verified_description_urdu if ctx else None,
+            "display_confirmed": bool(self.state.displayed_context is not None),
+            "shown_products": list(self.shown_products),
+            "last_event_reason": reason,
+            "updated_at": time.time(),
+        })
+        if notify_agent and self._on_state_changed_hook:
+            try:
+                self._on_state_changed_hook(dict(CURRENT_SCREEN_STATE))
+            except Exception:
+                pass
+
+    def _cancel_auto_close_timer(self):
+        if self._auto_close_handle is not None:
+            self._auto_close_handle.cancel()
+            self._auto_close_handle = None
+
+    def _reset_auto_close_timer(self):
+        """Starts or resets the strict 30-second auto-wipeout countdown."""
+        self._cancel_auto_close_timer()
+        try:
+            loop = asyncio.get_running_loop()
+            self._auto_close_handle = loop.call_later(
+                self.auto_close_seconds,
+                self._on_auto_close_timeout,
+            )
+        except RuntimeError:
+            pass
+
+    def _on_auto_close_timeout(self):
+        self._auto_close_handle = None
+        if self.state.mode != VisualMode.HIDDEN:
+            print(
+                f"\n[AUTO-TIMEOUT] {int(self.auto_close_seconds)}s display timer expired. "
+                "Wiping out showcase & resetting visual context.",
+                flush=True,
+            )
+            self.close_showcase(reason="auto_timeout_30s", notify_agent=True)
+
     def reset_session(self):
         """Called when a new visitor arrives."""
+        self._cancel_auto_close_timer()
         self.session_id = str(uuid.uuid4())
+        self.shown_products.clear()
         self.state.mode = VisualMode.HIDDEN
         self.state.requested_context = None
         self.state.displayed_context = None
@@ -93,6 +204,7 @@ class VisualStateController:
         self.state.last_updated_at = time.time()
         self.state.display_confirmed_at = None
         self._explanation_pending_lock = False
+        self._sync_global_state("new_visitor_reset", notify_agent=False)
 
         if self._broadcast:
             self._broadcast({
@@ -106,13 +218,39 @@ class VisualStateController:
                 "image": None,
             })
 
-    def handle_proposal(self, proposal: VisualProposal) -> Optional[Dict[str, Any]]:
-        """Validates and applies a proposal from the Visual Agent."""
+    def close_showcase(self, reason: str = "closed", notify_agent: bool = True):
+        """Immediately closes showcase and clears active requested/displayed contexts."""
+        self._cancel_auto_close_timer()
+        if self.state.mode == VisualMode.HIDDEN:
+            return
+        self.state.state_version += 1
+        request_id = str(uuid.uuid4())
+        self.state.active_request_id = request_id
+        self.state.mode = VisualMode.HIDDEN
+        self.state.requested_context = None
+        self.state.displayed_context = None
+        self.state.last_updated_at = time.time()
+        self._explanation_pending_lock = False
+        self._sync_global_state(reason, notify_agent=notify_agent)
+
+        if self._broadcast:
+            self._broadcast({
+                "type": "visual_action",
+                "action": "CLOSE_SHOWCASE",
+                "mode": VisualMode.HIDDEN.value,
+                "request_id": request_id,
+                "state_version": self.state.state_version,
+                "session_id": self.session_id,
+                "product": None,
+                "image": None,
+            })
+
+    def handle_proposal(self, proposal: VisualProposal, notify_agent: bool = False) -> Optional[Dict[str, Any]]:
+        """Validates and applies a visual action request."""
         action = proposal.action
         if action == VisualActionType.NO_ACTION:
             return None
 
-        # Filter out low-confidence proposals
         if proposal.confidence < 0.65:
             return None
 
@@ -122,7 +260,6 @@ class VisualStateController:
 
         if action in (VisualActionType.SHOW_PRODUCT, VisualActionType.UPDATE_IMAGE):
             prod_id = proposal.product_id
-            # If update_image without product_id, use current requested/displayed product
             if not prod_id and self.state.displayed_context:
                 prod_id = self.state.displayed_context.product_id
 
@@ -134,12 +271,13 @@ class VisualStateController:
                 return None
 
             target_image = target_product.get_image(proposal.image_id)
+            target_image_id = target_image.image_id if target_image else None
 
             req_ctx = VisualContext(
                 product_id=target_product.product_id,
                 product_name=target_product.product_name,
                 product_name_urdu=target_product.product_name_urdu,
-                image_id=target_image.image_id if target_image else None,
+                image_id=target_image_id,
                 image_title=target_image.title if target_image else None,
                 image_url=target_image.relative_path if target_image and target_image.is_available else None,
                 image_description=target_image.description if target_image else None,
@@ -148,14 +286,24 @@ class VisualStateController:
                 verified_description_urdu=target_product.verified_description_urdu,
             )
 
+            # Track shown products for the current visitor session
+            if target_product.product_id in self.shown_products:
+                self.shown_products.remove(target_product.product_id)
+            self.shown_products.append(target_product.product_id)
+
             # Monotonic versioning & unique request ID
             self.state.state_version += 1
             request_id = str(uuid.uuid4())
             self.state.active_request_id = request_id
             self.state.requested_context = req_ctx
+            self.state.displayed_context = None
             self.state.request_status = RequestStatus.PENDING
             self.state.mode = VisualMode.SHOWCASE_OPEN
             self.state.last_updated_at = now
+            self._sync_global_state(f"show_{target_product.product_id}", notify_agent=notify_agent)
+
+            # Start or reset the 30-second wipeout timer
+            self._reset_auto_close_timer()
 
             event = {
                 "type": "visual_action",
@@ -187,13 +335,16 @@ class VisualStateController:
             return event
 
         elif action == VisualActionType.EXPAND_IMAGE:
-            if self.state.mode != VisualMode.SHOWCASE_OPEN or not self.state.displayed_context:
+            active_ctx = self.state.displayed_context or self.state.requested_context
+            if self.state.mode != VisualMode.SHOWCASE_OPEN or not active_ctx:
                 return None
             self.state.state_version += 1
             request_id = str(uuid.uuid4())
             self.state.active_request_id = request_id
             self.state.mode = VisualMode.IMAGE_EXPANDED
             self.state.last_updated_at = now
+            self._sync_global_state("expand_image", notify_agent=notify_agent)
+            self._reset_auto_close_timer()
 
             event = {
                 "type": "visual_action",
@@ -215,6 +366,8 @@ class VisualStateController:
             self.state.active_request_id = request_id
             self.state.mode = VisualMode.SHOWCASE_OPEN
             self.state.last_updated_at = now
+            self._sync_global_state("back_to_showcase", notify_agent=notify_agent)
+            self._reset_auto_close_timer()
 
             event = {
                 "type": "visual_action",
@@ -229,6 +382,7 @@ class VisualStateController:
             return event
 
         elif action == VisualActionType.CLOSE_SHOWCASE:
+            self._cancel_auto_close_timer()
             if self.state.mode == VisualMode.HIDDEN:
                 return None
             self.state.state_version += 1
@@ -238,6 +392,7 @@ class VisualStateController:
             self.state.requested_context = None
             self.state.displayed_context = None
             self.state.last_updated_at = now
+            self._sync_global_state("close_showcase", notify_agent=notify_agent)
 
             event = {
                 "type": "visual_action",
@@ -258,30 +413,21 @@ class VisualStateController:
         req_id = ack_data.get("request_id")
         ver = ack_data.get("state_version")
         sess = ack_data.get("session_id")
-        status = ack_data.get("status", "loaded")
 
-        # 1. Reject responses from previous visitor sessions
         if sess and sess != self.session_id:
             return False
-
-        # 2. Reject stale versions
         if ver is None or ver < self.state.state_version:
             return False
-
-        # 3. Reject mismatched request IDs
         if req_id != self.state.active_request_id:
             return False
-
-        # 4. Reject duplicate acks
         if self.state.request_status == RequestStatus.CONFIRMED:
             return False
 
-        # Update confirmed context
         self.state.request_status = RequestStatus.CONFIRMED
         self.state.display_confirmed_at = time.time()
         self.state.displayed_context = self.state.requested_context
+        self._sync_global_state("display_confirmed", notify_agent=True)
 
-        # Trigger Response Agent explanation hook if set
         if self._on_display_confirmed_hook and self.state.displayed_context and not self._explanation_pending_lock:
             self._explanation_pending_lock = True
             try:
@@ -305,5 +451,5 @@ class VisualStateController:
             return False
 
         self.state.request_status = RequestStatus.FAILED
-        # Keep the previously confirmed displayed context intact if still on screen
+        self._sync_global_state("display_failed", notify_agent=True)
         return True

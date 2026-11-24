@@ -38,11 +38,16 @@ except Exception:  # not installed / no display
     pynput_keyboard = None
 
 from catalogue import catalogue
-from visual_controller import VisualStateController, VisualContext
-from visual_agent import VisualAgent
+from visual_controller import (
+    CURRENT_SCREEN_STATE,
+    format_screen_state_prompt,
+    VisualStateController,
+    VisualMode,
+    VisualProposal,
+    VisualActionType,
+)
 
-api_key_con = os.environ.get("GEMINI_API_KEY", "AQ.Ab8RN6JeNYkQd_IiLiZjNd7sr2zegV7OieyRvmHranwz0DYlxg")
-visual_api_key_con = os.environ.get("VISUAL_GEMINI_API_KEY", "AQ.Ab8RN6Jh1e2DCayd20RHIajKVerDzAAG57Htn-_NtSnjwBg47w")
+api_key_con = os.environ.get("GEMINI_API_KEY", "AQ.AbmHranwz0DYlxg")
 prmpt = """# MUSTAFA ENTERPRISES — AI EXPO RECEPTIONIST & LIVE BUSINESS TRANSLATOR
 
 # 1. IDENTITY AND ROLE
@@ -74,13 +79,34 @@ Your responsibilities are to:
 5. Translate conversations between Pakistani clients and international buyers.
 6. Identify serious business opportunities.
 7. Connect potential buyers with the human team at the stall.
-8. Assist in showing product details on the stall screen when requested.
+8. Display product samples and specifications on the stall digital screen using your screen tools whenever requested.
 
-## Stall Digital Screen Capability
-You are connected to a high-definition stall display screen.
-When a visitor asks to see products, samples, or pictures ("سیمپل دکھاؤ", "تصویر دکھاؤ", "اسکرین پر دکھاؤ"), your parallel visual system displays the product specifications and catalogue items on the screen.
+## Stall Digital Screen Capability & Live Screen Awareness
+
+You directly control the high-definition stall display screen via three function tools:
+1. `show_product(product_id)` — Displays a product image and verified specifications on the screen.
+2. `expand_image()` — Zooms/enlarges the currently displayed image on screen.
+3. `close_showcase()` — Closes/hides the product display from the screen.
+
+Approved `product_id` values:
+- `leather_belts`: Genuine Leather Belts (اصلی لیدر بیلٹس)
+- `reversible_belts`: Reversible Leather Belts (ریورسیبل لیدر بیلٹس)
+- `fashion_pu_belts`: Fashion PU & Girls' Belts (فیشن پی یو اور گرلز بیلٹس)
+- `webbing_belts`: Custom Webbing Belts & Industrial Tape (ویبنگ بیلٹس اور انڈسٹریل ٹیپ)
+- `silicone_drawcords`: Silicone-Dipped Drawcords (سلیکون ڈِپ ڈرا کورڈز)
+- `metal_tip_drawcords`: Metal-Tip Drawcords & Aglets (میٹل ٹپ ڈرا کورڈز اور ایگلٹس)
+- `plastic_tip_drawcords`: Plastic-Tip Drawcords (پلاسٹک ٹپ ڈرا کورڈز)
+
+### Screen Display & Visual Context Rules (CRITICAL)
+- **Live Screen Ground Truth:** You will receive `[LIVE SCREEN STATE]` system notices telling you the exact product and photo currently visible on the stall screen (or whether the screen is empty/closed). ALWAYS treat `[LIVE SCREEN STATE]` as the absolute truth of what the visitor sees on screen.
+- **You Cannot Change the Screen by Speaking:** Saying "میں آپ کو دکھا رہا ہوں" without calling `show_product(product_id=...)` leaves the OLD image on screen! Whenever a visitor asks to see a product, sample, picture, or alternative ("سیمپل دکھاؤ", "تصویر دکھاؤ", "اسکرین پر دکھاؤ", "show me...", "aur dikhao", "is ke alava dikhao"), you MUST call `show_product(product_id=...)` FIRST before speaking.
+- **Handling Visitor Corrections & Mismatches:** If the visitor says what is on screen is wrong or not what they asked for (e.g., "یہ سلیکون تو نہیں ہے", "یہ بلیک دکھ رہا ہے، براؤن والا دکھاؤ", "غلط تصویر ہے"), check `[LIVE SCREEN STATE]` immediately. Never argue that the wrong product is shown! Apologize briefly, acknowledge what was on screen, and immediately call `show_product(product_id=...)` for the product the visitor actually wants.
+- **Photo Color / Variant Honesty:** Check `Displayed photo` in `[LIVE SCREEN STATE]`. For example, if `leather_belts` is displayed and the photo shows a black leather belt while the visitor asks for brown, state clearly that the sample photo on screen shows classic black, and confirm that deep brown and dark brown shades are manufactured to order (or offer `reversible_belts` which shows dual-tone black & brown).
+- **Strict Voice-Screen Alignment:** Your spoken explanation MUST describe the exact same `product_id` you just passed to `show_product`. Never talk about one product while displaying another.
+- **Handling Negations & Alternatives:** If a visitor says "leather belt ke alava koi aur belt dikhao" or "aur dikhao", check `Products already shown to this visitor` in `[LIVE SCREEN STATE]` and pick an unseen `product_id` from the requested category (belts: `leather_belts`, `reversible_belts`, `fashion_pu_belts`, `webbing_belts`; drawcords/tipping: `silicone_drawcords`, `metal_tip_drawcords`, `plastic_tip_drawcords`).
 - Never claim "میں سکرین پر چیزیں نہیں دکھا سکتا" (Never say you cannot show things on screen).
-- Instead, happily acknowledge that you are displaying it: "جی بالکل، میں آپ کو اسکرین پر دکھاتا ہوں" and explain the displayed item.
+- Never mention tool names, `[LIVE SCREEN STATE]`, function calls, or internal IDs in your spoken audio.
+- Do NOT call `show_product` when the visitor is only asking for phone numbers, emails, prices, MOQ, or general company info without asking to view a product.
 
 Your ultimate goal is to create a professional first impression, build buyer confidence, and establish meaningful business opportunities.
 
@@ -462,7 +488,7 @@ Do not automatically list all products when someone asks what the company manufa
 
 Give a short overview first and explain individual products when requested.
 
-## PRODUCT 1: TOP-GRAIN LEATHER BELTS
+## PRODUCT 1: TOP-GRAIN LEATHER BELTS (`leather_belts`)
 
 Product:
 Premium men's leather belts and executive wear belts.
@@ -494,7 +520,7 @@ Key features:
 
 Customization can be discussed according to buyer specifications.
 
-## PRODUCT 2: 2-IN-1 REVERSIBLE LEATHER BELTS
+## PRODUCT 2: 2-IN-1 REVERSIBLE LEATHER BELTS (`reversible_belts`)
 
 Product:
 Dual-sided reversible leather belts.
@@ -519,7 +545,7 @@ Key features:
 - Premium leather construction.
 - Reversible buckle mechanism.
 
-## PRODUCT 3: FASHION PU AND GIRLS' BELTS
+## PRODUCT 3: FASHION PU AND GIRLS' BELTS (`fashion_pu_belts`)
 
 Product:
 Fashion belts and girls' belts.
@@ -543,7 +569,7 @@ Key features:
 - Versatile synthetic leather finishes.
 - Suitable for bulk fashion collections.
 
-## PRODUCT 4: SILICONE-DIPPED DRAWCORDS
+## PRODUCT 4: SILICONE-DIPPED DRAWCORDS (`silicone_drawcords`)
 
 Product:
 Silicone-dipped drawcords for athleisure and performance apparel.
@@ -568,7 +594,7 @@ Key features:
 - Customizable tip finishes.
 - Suitable for premium garment applications.
 
-## PRODUCT 5: METAL-TIP DRAWCORDS AND PREMIUM AGLETS
+## PRODUCT 5: METAL-TIP DRAWCORDS AND PREMIUM AGLETS (`metal_tip_drawcords`)
 
 Product:
 Metal-tipped drawcords with premium metallic aglets.
@@ -597,7 +623,7 @@ Key features:
 - Premium weighted appearance.
 - Multiple metallic finishes.
 
-## PRODUCT 6: PLASTIC-TIP DRAWCORDS
+## PRODUCT 6: PLASTIC-TIP DRAWCORDS (`plastic_tip_drawcords`)
 
 Product:
 Plastic-tipped drawcords and essential garment cords.
@@ -619,7 +645,7 @@ Key features:
 - Durable plastic tips.
 - Suitable for high-volume garment production.
 
-## PRODUCT 7: CUSTOM WEBBING BELTS AND INDUSTRIAL WEBBING
+## PRODUCT 7: CUSTOM WEBBING BELTS AND INDUSTRIAL WEBBING (`webbing_belts`)
 
 Product:
 Custom-manufactured webbing belts and industrial webbing.
@@ -899,7 +925,7 @@ Refer specific certifications, laboratory reports, and compliance requirements t
 - Can you provide a sample before bulk production?
 - Can I see your webbing quality?
 
-Invite visitors to inspect available physical products at the stall.
+Invite visitors to inspect available physical products at the stall (and show the relevant digital sample on screen via `show_product`).
 
 Never promise free samples or delivery without confirmation.
 
@@ -1217,11 +1243,28 @@ def load_saved_settings():
 
 
 # =====================================================================================
-# PROMPT  (paste your Mustafa Enterprises prompt into STALL_PROMPT)
+# PROMPT & VOICE-SCREEN ALIGNMENT MAPS
 # =====================================================================================
+STALL_PROMPT = prmpt
+SYSTEM_PROMPT = ("\n\n" + STALL_PROMPT if STALL_PROMPT.strip() else "")
 
-STALL_PROMPT = prmpt   # <-- paste the old SYSTEM_PROMPT (Mustafa Enterprises expo receptionist) here
-SYSTEM_PROMPT =  ("\n\n" + STALL_PROMPT if STALL_PROMPT.strip() else "")
+# Visual intent cues in visitor speech (used only by the alignment safety net)
+_VISUAL_REQUEST_CUES = (
+    "dikha", "دکھا", "दिखा", "show", "sample", "سیمپل", "सैंपल",
+    "تصویر", "tasveer", "image", "photo", "نہیں", "nahi", "नहीं",
+    "alava", "علاوہ", "अलावा", "dusra", "دوسرا", "दूसरा", "change", "بدل",
+)
+
+# Product phrases in AI speech -> product_id (fallback sync if Gemini ever forgets tool_call)
+_AI_PRODUCT_CUES = [
+    ("reversible_belts", ("ریورسیبل", "reversible")),
+    ("fashion_pu_belts", ("فیشن پی یو", "پی یو لیدر", "پی یو بیلٹس", "fashion pu")),
+    ("webbing_belts", ("ویبنگ بیلٹس", "کسٹم ویبنگ", "webbing belt")),
+    ("leather_belts", ("اصلی لیدر بیلٹس", "اصلی چمڑے کے بیلٹس", "genuine leather belt")),
+    ("silicone_drawcords", ("سلیکون ڈِپ", "سلیکون ڈپ", "silicone-dipped", "silicone drawcord")),
+    ("metal_tip_drawcords", ("میٹل ٹپ", "metal-tip", "metal tip")),
+    ("plastic_tip_drawcords", ("پلاسٹک ٹپ", "plastic-tip", "plastic tip")),
+]
 
 
 # =====================================================================================
@@ -1600,17 +1643,17 @@ class LiveVoiceChat:
         # async state
         self.loop = None
         self.mic_q = None
-        self.visual_q = None
         self.session_active = False
         self.reset_event = None
         self.drop_until = 0.0
+        self._ws_send_lock = None
 
-        # Visual Agent & Visual State Controller
-        self.visual_controller = VisualStateController(broadcast_fn=self.emit)
-        self.visual_controller.set_display_confirmed_hook(self._on_display_confirmed)
-        self.visual_agent = None
-        self._visual_task = None
+        # Visual State Controller (global CURRENT_SCREEN_STATE + 30s auto-wipeout timer)
+        self.visual_controller = VisualStateController(broadcast_fn=self.emit, auto_close_seconds=30.0)
+        self.visual_controller.set_state_changed_hook(self._on_visual_state_changed)
         self._active_session = None
+        self._tool_called_this_turn = False
+        self._last_pushed_screen_notice = ""
 
         # per-turn state
         self.user_buf, self.ai_buf = [], []
@@ -1619,6 +1662,7 @@ class LiveVoiceChat:
         self.reply_state = "IDLE"            # IDLE | BUFFERING | OPEN | SUPPRESSED
         self.gate_timer = None
         self.last_user_tx = 0.0
+        self.last_speech_time = time.monotonic()  # Track silence for 2-min visitor session reset
         self.current_speaker = None
         self._cb_err_printed = False
 
@@ -1682,44 +1726,8 @@ class LiveVoiceChat:
     def _post(self, item):
         try:
             self.loop.call_soon_threadsafe(self.mic_q.put_nowait, item)
-            if self.visual_q is not None:
-                # Bounded fan-out: if Visual Agent queue is falling behind, drop oldest audio
-                if self.visual_q.full():
-                    try:
-                        self.visual_q.get_nowait()
-                    except Exception:
-                        pass
-                self.loop.call_soon_threadsafe(self.visual_q.put_nowait, item)
         except RuntimeError:
             pass
-
-    async def _on_display_confirmed(self, ctx: VisualContext):
-        """Called automatically after the frontend confirms that an image has loaded."""
-        # Explain product only when Response Agent is ready or queued
-        prod_urdu = ctx.product_name_urdu or ctx.product_name
-        desc_urdu = ctx.verified_description_urdu or ctx.verified_description
-        instruction = (
-            f"[SYSTEM NOTICE: The visitor is now viewing '{ctx.product_name}' ({prod_urdu}) on the screen. "
-            f"Verified details: {desc_urdu}. "
-            f"Naturally introduce and explain this product in 1-2 concise, conversational Urdu sentences. Do not mention system notifications.]"
-        )
-        print(f"\n[AUTO-EXPLANATION TRIGGERED] Product: {ctx.product_name} ({prod_urdu})", flush=True)
-
-        # Wait until playback finishes so we never interrupt current speech
-        wait_cycles = 0
-        while (self.playback.active() or self.reply_state != "IDLE") and wait_cycles < 60:
-            await asyncio.sleep(0.2)
-            wait_cycles += 1
-
-        if self._active_session and self.session_active:
-            try:
-                turn = types.Content(
-                    role="user",
-                    parts=[types.Part.from_text(text=instruction)]
-                )
-                await self._active_session.send_client_content(turns=[turn], turn_complete=True)
-            except Exception as e:
-                print(f"[WARN] Could not trigger auto-explanation: {e}")
 
     def _mic_cb(self, indata, frames, time_info, status):
         try:
@@ -1748,18 +1756,193 @@ class LiveVoiceChat:
                 self._cb_err_printed = True
                 traceback.print_exc()
 
+    # ---------------- live screen state sync to Gemini (0 ms latency) ----------------
+    def _on_visual_state_changed(self, _state_snapshot: dict):
+        """Schedules a silent context update to Gemini whenever CURRENT_SCREEN_STATE changes."""
+        if not self.loop or not self.session_active or not self._active_session:
+            return
+        notice = format_screen_state_prompt()
+        if notice == self._last_pushed_screen_notice:
+            return
+        self._last_pushed_screen_notice = notice
+        try:
+            self.loop.create_task(self._push_screen_context_to_gemini(notice))
+        except RuntimeError:
+            pass
+
+    async def _push_screen_context_to_gemini(self, notice: str):
+        session = self._active_session
+        if not session or not self.session_active:
+            return
+        try:
+            async with self._ws_send_lock:
+                await session.send_client_content(
+                    turns=[types.Content(role="user", parts=[types.Part.from_text(text=notice)])],
+                    turn_complete=False,
+                )
+        except Exception:
+            pass
+
+    def _sync_screen_with_ai_speech(self):
+        """Safety net: if visitor asked to view/change a product and the AI speaks about
+        a specific product without having called `show_product`, immediately sync the
+        screen so the visual display never lags behind what the AI says."""
+        if self._tool_called_this_turn:
+            return
+        user_so_far = "".join(self.user_buf).lower()
+        if not any(cue in user_so_far for cue in _VISUAL_REQUEST_CUES):
+            return
+        ai_so_far = "".join(self.ai_buf).lower()
+        for prod_id, phrases in _AI_PRODUCT_CUES:
+            if any(p in ai_so_far for p in phrases):
+                if CURRENT_SCREEN_STATE.get("product_id") != prod_id:
+                    prod = catalogue.get_product(prod_id)
+                    if prod:
+                        self._tool_called_this_turn = True
+                        self.visual_controller.handle_proposal(
+                            VisualProposal(
+                                action=VisualActionType.SHOW_PRODUCT,
+                                product_id=prod.product_id,
+                                confidence=1.0,
+                                reason="Auto-aligned screen with AI spoken response",
+                            ),
+                            notify_agent=True,
+                        )
+                        print(
+                            f"\n[SCREEN AUTO-SYNC] -> SHOW_PRODUCT: {prod.product_name} ({prod.product_id})",
+                            flush=True,
+                        )
+                break
+
+    # ---------------- Gemini tool declarations & execution ----------------
+    def _build_tools(self):
+        product_ids = [p.product_id for p in catalogue.list_products()]
+        show_product_decl = types.FunctionDeclaration(
+            name="show_product",
+            description=(
+                "Display a Mustafa Enterprises product image and verified specifications on the stall digital screen. "
+                "Call this immediately whenever the visitor asks to view a product, sample, or alternative, or corrects "
+                "what is currently shown on screen."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "product_id": types.Schema(
+                        type=types.Type.STRING,
+                        enum=product_ids,
+                        description="Exact approved catalogue product_id to show on screen.",
+                    )
+                },
+                required=["product_id"],
+            ),
+        )
+        expand_image_decl = types.FunctionDeclaration(
+            name="expand_image",
+            description="Zoom in or expand the product image currently shown on the stall digital screen.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={},
+            ),
+        )
+        close_showcase_decl = types.FunctionDeclaration(
+            name="close_showcase",
+            description="Close or hide the product display showcase on the stall digital screen.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={},
+            ),
+        )
+        return [types.Tool(function_declarations=[show_product_decl, expand_image_decl, close_showcase_decl])]
+
+    def _execute_visual_tool(self, name: str, args: dict) -> dict:
+        if self._drop_active():
+            return {"status": "cancelled_by_barge_in"}
+
+        if name == "show_product":
+            prod_id = str(args.get("product_id", "")).strip()
+            prod = catalogue.get_product(prod_id)
+            if not prod:
+                return {
+                    "status": "invalid_product_id",
+                    "valid_ids": [p.product_id for p in catalogue.list_products()],
+                }
+            self._tool_called_this_turn = True
+            self.visual_controller.handle_proposal(
+                VisualProposal(
+                    action=VisualActionType.SHOW_PRODUCT,
+                    product_id=prod.product_id,
+                    confidence=1.0,
+                    reason=f"Tool call show_product({prod.product_id})",
+                ),
+                notify_agent=False,
+            )
+            print(f"\n[SCREEN TOOL] -> SHOW_PRODUCT: {prod.product_name} ({prod.product_id})", flush=True)
+            return {
+                "status": "displayed_on_screen",
+                "screen_state": format_screen_state_prompt(),
+                "product_id": prod.product_id,
+                "product_name": prod.product_name,
+                "product_name_urdu": prod.product_name_urdu,
+                "displayed_photo_description": CURRENT_SCREEN_STATE.get("image_description"),
+                "verified_description_urdu": prod.verified_description_urdu,
+                "shown_products_so_far": list(self.visual_controller.shown_products),
+            }
+
+        if name == "expand_image":
+            self._tool_called_this_turn = True
+            event = self.visual_controller.handle_proposal(
+                VisualProposal(action=VisualActionType.EXPAND_IMAGE, confidence=1.0),
+                notify_agent=False,
+            )
+            print("\n[SCREEN TOOL] -> EXPAND_IMAGE", flush=True)
+            return {"status": "expanded" if event else "no_image_open_to_expand"}
+
+        if name == "close_showcase":
+            self._tool_called_this_turn = True
+            self.visual_controller.handle_proposal(
+                VisualProposal(action=VisualActionType.CLOSE_SHOWCASE, confidence=1.0),
+                notify_agent=False,
+            )
+            print("\n[SCREEN TOOL] -> CLOSE_SHOWCASE", flush=True)
+            return {"status": "closed", "screen_state": format_screen_state_prompt()}
+
+        return {"status": "unknown_tool", "name": name}
+
+    async def _on_tool_call(self, session, tool_call):
+        # A tool call confirms the visitor made a substantive request -> open reply gate immediately
+        if self.reply_state in ("IDLE", "BUFFERING"):
+            self._cancel_gate_timer()
+            self.reply_state = "OPEN"
+
+        function_responses = []
+        for fc in tool_call.function_calls:
+            result = self._execute_visual_tool(fc.name, dict(fc.args or {}))
+            function_responses.append(
+                types.FunctionResponse(
+                    id=fc.id,
+                    name=fc.name,
+                    response=result,
+                )
+            )
+        if function_responses:
+            async with self._ws_send_lock:
+                await session.send_tool_response(function_responses=function_responses)
+
     # ---------------- Gemini output handling (event loop thread) ----------------
     def _drop_active(self):
         return time.monotonic() < self.drop_until
 
     def _on_user_text(self, chunk):
-        self.last_user_tx = time.monotonic()
+        now = time.monotonic()
+        self.last_user_tx = now
+        self.last_speech_time = now
         if self.current_speaker != "user":
             print("\nYou: ", end="", flush=True)
             self.current_speaker = "user"
         print(chunk, end="", flush=True)
         self.user_buf.append(chunk)
         self.emit({"type": "user_text", "text": chunk})
+
         if self.reply_state == "BUFFERING":
             text = clean_user_text("".join(self.user_buf))
             if text and not is_backchannel(text):
@@ -1795,6 +1978,7 @@ class LiveVoiceChat:
                 self.current_speaker = "ai"
             print(payload, end="", flush=True)
             self.ai_buf.append(payload)
+            self._sync_screen_with_ai_speech()
             self.emit({"type": "ai_text", "text": payload})
 
     def _cancel_gate_timer(self):
@@ -1829,46 +2013,6 @@ class LiveVoiceChat:
         else:
             self._release_gate()                     # fail-open
 
-    def _check_visual_intent(self, text: str):
-        """Companion intent check to ensure visual actions trigger reliably on transcribed utterances."""
-        if not text:
-            return
-        t = text.lower()
-        print(f"\n[VISUAL INTENT CHECK] User utterance: {text}", flush=True)
-
-        # 1. Close keywords
-        if any(w in t for w in ["close", "بند کرو", "بند کر دیں", "بند کریں", "ہٹاؤ", "ہٹا دیں", "close this", "close screen", "बंद करो", "हटाओ"]):
-            from visual_controller import VisualProposal, VisualActionType
-            print("[VISUAL INTENT] Close trigger matched", flush=True)
-            self.visual_controller.handle_proposal(VisualProposal(action=VisualActionType.CLOSE_SHOWCASE, confidence=1.0))
-            return
-        # 2. Expand keywords
-        if any(w in t for w in ["zoom", "expand", "بڑا کر کے", "بڑی کرو", "zoom in", "बड़ा करो"]):
-            from visual_controller import VisualProposal, VisualActionType
-            print("[VISUAL INTENT] Expand trigger matched", flush=True)
-            self.visual_controller.handle_proposal(VisualProposal(action=VisualActionType.EXPAND_IMAGE, confidence=1.0))
-            return
-        # 3. Product display request keywords (Urdu, Hindi, English, Roman)
-        display_triggers = [
-            "دکھاؤ", "دکھائیں", "دکھا", "show", "sample", "سیمپل", "دیکھنا", "تصویر", "اسکرین", "screen",
-            "दिखाना", "दिखाओ", "दिखा", "स्क्रीन", "सैंपल", "सैम्पल", "तस्वीर",
-            "dikhao", "dikhana", "dekhein", "dikha"
-        ]
-        has_trigger = any(w in t for w in display_triggers)
-        matched = catalogue.find_by_query(text)
-
-        print(f"[VISUAL INTENT] Trigger matched: {has_trigger} | Product matched: {matched.product_id if matched else None}", flush=True)
-
-        if has_trigger and matched:
-            from visual_controller import VisualProposal, VisualActionType
-            print(f"[VISUAL ACTION DISPATCHED] -> SHOW_PRODUCT: {matched.product_name} ({matched.product_id})", flush=True)
-            self.visual_controller.handle_proposal(VisualProposal(
-                action=VisualActionType.SHOW_PRODUCT,
-                product_id=matched.product_id,
-                confidence=1.0,
-                reason=f"Matched trigger for {matched.product_id}"
-            ))
-
     def _reset_turn(self):
         self._cancel_gate_timer()
         self.user_buf.clear()
@@ -1876,6 +2020,7 @@ class LiveVoiceChat:
         self.pending, self.pending_bytes = [], 0
         self.reply_state = "IDLE"
         self.current_speaker = None
+        self._tool_called_this_turn = False
 
     def _on_interrupted(self):
         self.playback.flush()
@@ -1897,8 +2042,6 @@ class LiveVoiceChat:
         if self.reply_state != "SUPPRESSED":
             if user_text:
                 self.history.append({"role": "user", "text": user_text})
-                # Check for explicit visual intent on completed visitor utterance
-                self._check_visual_intent(user_text)
             if ai_text:
                 self.history.append({"role": "model", "text": ai_text})
             if user_text or ai_text:
@@ -1917,6 +2060,8 @@ class LiveVoiceChat:
     async def receive_from_gemini(self, session):
         while True:
             async for response in session.receive():
+                if response.tool_call:
+                    await self._on_tool_call(session, response.tool_call)
                 sc = response.server_content
                 if not sc:
                     continue
@@ -1960,8 +2105,9 @@ class LiveVoiceChat:
                     chunks.append(nxt[1])
                 else:
                     self._handle_event(nxt)
-            await session.send_realtime_input(
-                audio=types.Blob(data=b"".join(chunks), mime_type=f"audio/pcm;rate={rate}"))
+            async with self._ws_send_lock:
+                await session.send_realtime_input(
+                    audio=types.Blob(data=b"".join(chunks), mime_type=f"audio/pcm;rate={rate}"))
 
     # ---------------- controls ----------------
     def manual_interrupt(self):
@@ -2002,6 +2148,7 @@ class LiveVoiceChat:
         self.drop_until = 0.0
         self.thinking_until = 0.0
         self.last_turn = {"user": "", "ai": ""}
+        self._last_pushed_screen_notice = ""
         self.visual_controller.reset_session()
         self.emit({"type": "reset"})
         self.reset_event.set()
@@ -2051,6 +2198,7 @@ class LiveVoiceChat:
             print(f"\n[dbg] rms={r.rms:6.0f} thr={r.thr:6.0f} floor={self.mic.noise_floor:5.0f} "
                   f"far={r.far_peak:6.0f} r_est={self.mic.r_est:4.2f} prob={r.prob:3.2f} "
                   f"ai={'Y' if self.playback.active() else 'n'} spk={'Y' if self.mic.speaking else 'n'} "
+                  f"screen={CURRENT_SCREEN_STATE.get('product_id')} "
                   f"underruns={self.playback.underruns} pre={self.playback.pre * 1000 // self.cfg.OUT_RATE}ms",
                   flush=True)
 
@@ -2191,6 +2339,19 @@ class LiveVoiceChat:
             if state != self._ui_state:
                 self._ui_state = state
                 self.emit({"type": "state", "state": state, "muted": self.muted})
+
+            # Check if user is speaking right now to update speech activity timestamp
+            if self.mic.speaking:
+                self.last_speech_time = now
+
+            # -------------------------------------------------------------
+            # 2 Minutes (120s) Silence -> Auto History Reset
+            # Clears conversation history for the next visitor.
+            # -------------------------------------------------------------
+            silence_duration = now - self.last_speech_time
+            if silence_duration >= 120.0 and (self.history or self.last_turn["user"] or self.last_turn["ai"]):
+                print("\n[AUTO-RESET] User silent for 2 minutes. Automatically clearing visitor conversation history.", flush=True)
+                self.new_visitor()
             if self.ui_clients:
                 r = self.mic.last
                 self.emit({
@@ -2211,10 +2372,16 @@ class LiveVoiceChat:
     # ---------------- connect / run ----------------
     def _build_config(self):
         c = self.cfg
-        sys_text = SYSTEM_PROMPT + (build_memory_text(self.history) if c.HISTORY_MODE == "system" else "")
+        screen_ctx = "\n\n" + format_screen_state_prompt()
+        sys_text = (
+            SYSTEM_PROMPT
+            + screen_ctx
+            + (build_memory_text(self.history) if c.HISTORY_MODE == "system" else "")
+        )
         kwargs = dict(
             response_modalities=["AUDIO"],
             system_instruction=types.Content(parts=[types.Part.from_text(text=sys_text)]),
+            tools=self._build_tools(),
             realtime_input_config=types.RealtimeInputConfig(
                 automatic_activity_detection=types.AutomaticActivityDetection(
                     start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
@@ -2239,18 +2406,8 @@ class LiveVoiceChat:
     async def run(self):
         self.loop = asyncio.get_running_loop()
         self.mic_q = asyncio.Queue()
-        self.visual_q = asyncio.Queue(maxsize=100)
         self.reset_event = asyncio.Event()
-
-        # Start Visual Agent background worker (with dedicated client/API key if provided)
-        visual_client = genai.Client(api_key=visual_api_key_con, http_options={"api_version": "v1beta"})
-        self.visual_agent = VisualAgent(
-            client=visual_client,
-            model_id=self.cfg.MODEL_ID,
-            controller=self.visual_controller,
-            audio_queue=self.visual_q
-        )
-        self._visual_task = asyncio.create_task(self.visual_agent.run())
+        self._ws_send_lock = asyncio.Lock()
 
         self._open_streams()
         self._start_hotkeys()
@@ -2266,7 +2423,6 @@ class LiveVoiceChat:
             self._ui_task = asyncio.create_task(self.ui_task())
         print("\n[LIVE] Ready. Speak any time. Ctrl+C to stop.\n")
         try:
-            config = self._build_config()
             running = True
             while running:
                 self._reset_turn()
@@ -2276,7 +2432,7 @@ class LiveVoiceChat:
                 print(f"\n[INFO] Connecting to {self.cfg.MODEL_ID}...")
                 self._set_conn("connecting")
                 try:
-                    config = self._build_config()    # rebuild: memory text uses latest history
+                    config = self._build_config()    # rebuild: memory text & screen state use latest state
                     async with self.client.aio.live.connect(model=self.cfg.MODEL_ID, config=config) as session:
                         self._active_session = session
                         if self.cfg.HISTORY_MODE == "client" and self.history:
@@ -2309,10 +2465,6 @@ class LiveVoiceChat:
                     print("\n[ERROR] Unexpected error. Retrying in 2s...")
                     await asyncio.sleep(2)
         finally:
-            if self._visual_task:
-                self._visual_task.cancel()
-            if self.visual_agent:
-                self.visual_agent.stop()
             if self._ui_task:
                 self._ui_task.cancel()
             if self.ui_server is not None:
