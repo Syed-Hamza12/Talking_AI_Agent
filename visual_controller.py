@@ -2,7 +2,8 @@
 
 Maintains a global CURRENT_SCREEN_STATE dictionary as the single source of truth
 for what is physically displayed on the stall screen, manages state versioning,
-shown-product history, 30s auto-wipeout timer, and ACK/NACK confirmation.
+shown-product AND shown-image history (for sequential multi-image browsing within
+a product or category), 30s auto-wipeout timer, and ACK/NACK confirmation.
 """
 
 import asyncio
@@ -29,6 +30,7 @@ class RequestStatus(str, Enum):
 class VisualActionType(str, Enum):
     SHOW_PRODUCT = "SHOW_PRODUCT"
     UPDATE_IMAGE = "UPDATE_IMAGE"
+    SHOW_NEXT_IMAGE = "SHOW_NEXT_IMAGE"
     EXPAND_IMAGE = "EXPAND_IMAGE"
     BACK_TO_SHOWCASE = "BACK_TO_SHOWCASE"
     CLOSE_SHOWCASE = "CLOSE_SHOWCASE"
@@ -39,6 +41,7 @@ class VisualProposal(BaseModel):
     action: VisualActionType
     product_id: Optional[str] = None
     image_id: Optional[str] = None
+    scope: str = "category"  # "product" or "category" for SHOW_NEXT_IMAGE
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     reason: Optional[str] = None
 
@@ -47,6 +50,7 @@ class VisualContext(BaseModel):
     product_id: Optional[str] = None
     product_name: Optional[str] = None
     product_name_urdu: Optional[str] = None
+    category: Optional[str] = None
     image_id: Optional[str] = None
     image_title: Optional[str] = None
     image_url: Optional[str] = None
@@ -75,12 +79,14 @@ CURRENT_SCREEN_STATE: Dict[str, Any] = {
     "product_id": None,
     "product_name": None,
     "product_name_urdu": None,
+    "category": None,
     "image_id": None,
     "image_title": None,
     "image_description": None,
     "verified_description_urdu": None,
     "display_confirmed": False,
     "shown_products": [],
+    "shown_images": [],
     "last_event_reason": "startup",
     "updated_at": time.time(),
 }
@@ -90,24 +96,29 @@ def format_screen_state_prompt() -> str:
     """Formats CURRENT_SCREEN_STATE into a compact ground-truth notice for Gemini."""
     s = CURRENT_SCREEN_STATE
     shown = ", ".join(s["shown_products"]) if s["shown_products"] else "none"
+    shown_imgs = ", ".join(s["shown_images"]) if s["shown_images"] else "none"
     if s["mode"] == VisualMode.HIDDEN.value or not s["product_id"]:
         return (
             f"[LIVE SCREEN STATE] Screen is currently EMPTY / HIDDEN (reason: {s['last_event_reason']}). "
             f"No product image is visible on screen right now. "
-            f"Products already shown to this visitor: [{shown}]. "
-            f"If the visitor asks to see any product, you MUST call `show_product(product_id)` first."
+            f"Products shown in current tour: [{shown}] | Images shown in current tour: [{shown_imgs}]. "
+            f"If the visitor asks to see one product, call `show_product(product_id)`; "
+            f"if they ask for multiple samples or all products one by one, call `enqueue_tasks`."
         )
     img_detail = ""
     if s["image_title"] or s["image_description"]:
-        img_detail = f" | Displayed photo: {s['image_title'] or ''} — {s['image_description'] or ''}"
+        img_detail = (
+            f" | Displayed photo (image_id: '{s['image_id']}'): "
+            f"{s['image_title'] or ''} — {s['image_description'] or ''}"
+        )
     status_label = "CONFIRMED VISIBLE" if s["display_confirmed"] else "DISPATCHED TO SCREEN"
     return (
         f"[LIVE SCREEN STATE] Screen mode: {s['mode']} ({status_label}). "
         f"Currently showing on screen: '{s['product_name']}' / '{s['product_name_urdu']}' "
-        f"(product_id: '{s['product_id']}'){img_detail}. "
-        f"Products already shown to this visitor: [{shown}]. "
-        f"CRITICAL: If the visitor asks for a different product or says the current image is not what they asked for, "
-        f"call `show_product(product_id)` immediately to switch the screen."
+        f"(product_id: '{s['product_id']}', category: '{s['category']}'){img_detail}. "
+        f"Products shown in current tour: [{shown}] | Images shown in current tour: [{shown_imgs}]. "
+        f"CRITICAL: If the visitor asks for multiple samples or all products one by one, ALWAYS call `enqueue_tasks` "
+        f"with sequential `show_image` / `show_next_image` tasks; for a single next image, call `show_next_image(scope=\"category\")`."
     )
 
 
@@ -124,6 +135,7 @@ class VisualStateController:
         self.session_id: str = str(uuid.uuid4())
         self.state: VisualState = VisualState()
         self.shown_products: List[str] = []
+        self.shown_images: List[str] = []
         self._on_display_confirmed_hook: Optional[Callable[[VisualContext], Awaitable[None]]] = None
         self._on_state_changed_hook: Optional[Callable[[Dict[str, Any]], None]] = None
         self._explanation_pending_lock: bool = False
@@ -140,6 +152,12 @@ class VisualStateController:
         """Registers a callback fired whenever CURRENT_SCREEN_STATE changes."""
         self._on_state_changed_hook = hook
 
+    def reset_shown_history(self):
+        """Clears seen product/image lists when starting a fresh multi-product showcase tour."""
+        self.shown_products.clear()
+        self.shown_images.clear()
+        self._sync_global_state("fresh_showcase_tour", notify_agent=False)
+
     def _sync_global_state(self, reason: str, notify_agent: bool = False):
         """Updates the global CURRENT_SCREEN_STATE dictionary and optionally notifies Gemini."""
         ctx = self.state.displayed_context or self.state.requested_context
@@ -148,12 +166,14 @@ class VisualStateController:
             "product_id": ctx.product_id if ctx else None,
             "product_name": ctx.product_name if ctx else None,
             "product_name_urdu": ctx.product_name_urdu if ctx else None,
+            "category": ctx.category if ctx else None,
             "image_id": ctx.image_id if ctx else None,
             "image_title": ctx.image_title if ctx else None,
             "image_description": ctx.image_description if ctx else None,
             "verified_description_urdu": ctx.verified_description_urdu if ctx else None,
             "display_confirmed": bool(self.state.displayed_context is not None),
             "shown_products": list(self.shown_products),
+            "shown_images": list(self.shown_images),
             "last_event_reason": reason,
             "updated_at": time.time(),
         })
@@ -195,6 +215,7 @@ class VisualStateController:
         self._cancel_auto_close_timer()
         self.session_id = str(uuid.uuid4())
         self.shown_products.clear()
+        self.shown_images.clear()
         self.state.mode = VisualMode.HIDDEN
         self.state.requested_context = None
         self.state.displayed_context = None
@@ -245,6 +266,84 @@ class VisualStateController:
                 "image": None,
             })
 
+    def _apply_product_and_image(
+        self,
+        action_name: str,
+        target_product: Product,
+        target_image: Optional[CatalogueImage],
+        notify_agent: bool = False,
+    ) -> Dict[str, Any]:
+        """Commits a resolved (product, image) pair to state, history, and frontend."""
+        now = time.time()
+        target_image_id = target_image.image_id if target_image else None
+
+        req_ctx = VisualContext(
+            product_id=target_product.product_id,
+            product_name=target_product.product_name,
+            product_name_urdu=target_product.product_name_urdu,
+            category=target_product.category,
+            image_id=target_image_id,
+            image_title=target_image.title if target_image else None,
+            image_url=target_image.relative_path if target_image and target_image.is_available else None,
+            image_description=target_image.description if target_image else None,
+            has_image=bool(target_image and target_image.is_available),
+            verified_description=target_product.verified_description,
+            verified_description_urdu=target_product.verified_description_urdu,
+        )
+
+        if target_product.product_id in self.shown_products:
+            self.shown_products.remove(target_product.product_id)
+        self.shown_products.append(target_product.product_id)
+
+        if target_image_id:
+            if target_image_id in self.shown_images:
+                self.shown_images.remove(target_image_id)
+            self.shown_images.append(target_image_id)
+
+        self.state.state_version += 1
+        request_id = str(uuid.uuid4())
+        self.state.active_request_id = request_id
+        self.state.requested_context = req_ctx
+        self.state.displayed_context = None
+        self.state.request_status = RequestStatus.PENDING
+        self.state.mode = VisualMode.SHOWCASE_OPEN
+        self.state.last_updated_at = now
+        self._sync_global_state(
+            f"show_{target_product.product_id}:{target_image_id or 'none'}",
+            notify_agent=notify_agent,
+        )
+
+        self._reset_auto_close_timer()
+
+        event = {
+            "type": "visual_action",
+            "action": action_name,
+            "mode": VisualMode.SHOWCASE_OPEN.value,
+            "request_id": request_id,
+            "state_version": self.state.state_version,
+            "session_id": self.session_id,
+            "product": {
+                "product_id": target_product.product_id,
+                "product_name": target_product.product_name,
+                "product_name_urdu": target_product.product_name_urdu,
+                "category": target_product.category,
+                "verified_description": target_product.verified_description,
+                "verified_description_urdu": target_product.verified_description_urdu,
+                "has_image": req_ctx.has_image,
+            },
+            "image": {
+                "image_id": req_ctx.image_id,
+                "title": req_ctx.image_title,
+                "url": req_ctx.image_url,
+                "description": req_ctx.image_description,
+                "is_available": req_ctx.has_image,
+            } if req_ctx.image_id else None,
+        }
+
+        if self._broadcast:
+            self._broadcast(event)
+        return event
+
     def handle_proposal(self, proposal: VisualProposal, notify_agent: bool = False) -> Optional[Dict[str, Any]]:
         """Validates and applies a visual action request."""
         action = proposal.action
@@ -255,13 +354,12 @@ class VisualStateController:
             return None
 
         now = time.time()
-        target_product: Optional[Product] = None
-        target_image: Optional[CatalogueImage] = None
 
         if action in (VisualActionType.SHOW_PRODUCT, VisualActionType.UPDATE_IMAGE):
             prod_id = proposal.product_id
-            if not prod_id and self.state.displayed_context:
-                prod_id = self.state.displayed_context.product_id
+            if not prod_id and (self.state.displayed_context or self.state.requested_context):
+                active = self.state.displayed_context or self.state.requested_context
+                prod_id = active.product_id
 
             if not prod_id or not catalogue.validate_ids(prod_id):
                 return None
@@ -270,69 +368,39 @@ class VisualStateController:
             if not target_product:
                 return None
 
-            target_image = target_product.get_image(proposal.image_id)
-            target_image_id = target_image.image_id if target_image else None
-
-            req_ctx = VisualContext(
-                product_id=target_product.product_id,
-                product_name=target_product.product_name,
-                product_name_urdu=target_product.product_name_urdu,
-                image_id=target_image_id,
-                image_title=target_image.title if target_image else None,
-                image_url=target_image.relative_path if target_image and target_image.is_available else None,
-                image_description=target_image.description if target_image else None,
-                has_image=bool(target_image and target_image.is_available),
-                verified_description=target_product.verified_description,
-                verified_description_urdu=target_product.verified_description_urdu,
+            target_image = target_product.get_unseen_image(
+                self.shown_images,
+                image_id=proposal.image_id,
+                allow_fallback_cycle=True,
+            )
+            return self._apply_product_and_image(
+                action_name=action.value,
+                target_product=target_product,
+                target_image=target_image,
+                notify_agent=notify_agent,
             )
 
-            # Track shown products for the current visitor session
-            if target_product.product_id in self.shown_products:
-                self.shown_products.remove(target_product.product_id)
-            self.shown_products.append(target_product.product_id)
+        elif action == VisualActionType.SHOW_NEXT_IMAGE:
+            active_ctx = self.state.displayed_context or self.state.requested_context
+            base_prod_id = proposal.product_id or (active_ctx.product_id if active_ctx else None)
+            if not base_prod_id:
+                return None
 
-            # Monotonic versioning & unique request ID
-            self.state.state_version += 1
-            request_id = str(uuid.uuid4())
-            self.state.active_request_id = request_id
-            self.state.requested_context = req_ctx
-            self.state.displayed_context = None
-            self.state.request_status = RequestStatus.PENDING
-            self.state.mode = VisualMode.SHOWCASE_OPEN
-            self.state.last_updated_at = now
-            self._sync_global_state(f"show_{target_product.product_id}", notify_agent=notify_agent)
+            nxt = catalogue.get_next_category_image(
+                current_product_id=base_prod_id,
+                shown_image_ids=self.shown_images,
+                scope=proposal.scope or "category",
+            )
+            if not nxt:
+                return None
 
-            # Start or reset the 30-second wipeout timer
-            self._reset_auto_close_timer()
-
-            event = {
-                "type": "visual_action",
-                "action": action.value,
-                "mode": VisualMode.SHOWCASE_OPEN.value,
-                "request_id": request_id,
-                "state_version": self.state.state_version,
-                "session_id": self.session_id,
-                "product": {
-                    "product_id": target_product.product_id,
-                    "product_name": target_product.product_name,
-                    "product_name_urdu": target_product.product_name_urdu,
-                    "category": target_product.category,
-                    "verified_description": target_product.verified_description,
-                    "verified_description_urdu": target_product.verified_description_urdu,
-                    "has_image": req_ctx.has_image,
-                },
-                "image": {
-                    "image_id": req_ctx.image_id,
-                    "title": req_ctx.image_title,
-                    "url": req_ctx.image_url,
-                    "description": req_ctx.image_description,
-                    "is_available": req_ctx.has_image,
-                } if req_ctx.image_id else None
-            }
-
-            if self._broadcast:
-                self._broadcast(event)
-            return event
+            target_product, target_image, _ = nxt
+            return self._apply_product_and_image(
+                action_name=VisualActionType.SHOW_PRODUCT.value,
+                target_product=target_product,
+                target_image=target_image,
+                notify_agent=notify_agent,
+            )
 
         elif action == VisualActionType.EXPAND_IMAGE:
             active_ctx = self.state.displayed_context or self.state.requested_context
