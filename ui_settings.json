@@ -1,0 +1,12 @@
+{
+  "sensitivity": 1.2,
+  "ns_level": 2,
+  "aec": true,
+  "agc": false,
+  "gate": true,
+  "noise_mult": 2.0,
+  "min_rms": 160,
+  "min_speech_prob": 0.25,
+  "barge_min_rms": 1300,
+  "barge_margin": 2.0
+}

@@ -85,34 +85,35 @@ class Product(BaseModel):
 
 CATALOGUE_DATA: List[Product] = [
     # -----------------------------------------------------------------------
-    # 1. GENUINE LEATHER BELTS
+    # 1. ARTIFICIAL LEATHER BELTS
     # -----------------------------------------------------------------------
     Product(
         product_id="leather_belts",
-        product_name="Genuine Leather Belts",
-        product_name_urdu="اصلی لیدر بیلٹس",
+        product_name="Artificial Leather Belts",
+        product_name_urdu="مصنوعی چمڑے کے بیلٹس",
         category="Belts",
         keywords=[
-            "leather belt", "leather belts", "genuine leather", "formal belt", "formal belts",
-            "casual belt", "casual belts", "belt", "belts", "leather", "buckle", "buckles",
-            "بیلٹ", "بیلٹس", "چمڑے کی بیلٹ", "لیدر بیلٹ", "چمڑا", "لیڈر بیلٹ", "لیزر بیلٹ", "بکل",
-            "लेदर बेल्ट", "बेल्ट", "लेदर", "चमड़े की बेल्ट", "लेदर बेल्ट्स", "बैल्ट", "बैल्ट्स", "बकल"
+            "leather belt", "leather belts", "artificial leather", "artificial leather belt",
+            "artificial leather belts", "rexine belt", "rexine belts", "formal belt", "formal belts",
+            "casual belt", "casual belts", "چمڑے کی بیلٹ", "لیدر بیلٹ", "چمڑا",
+            "مصنوعی چمڑے", "مصنوعی لیدر", "ریکسین بیلٹ", "لیڈر بیلٹ", "لیزر بیلٹ",
+            "लेदर बेल्ट", "चमड़े की बेल्ट", "लेदर बेल्ट्स", "आर्टिफिशियल लेदर"
         ],
-        verified_description="Premium full-grain and top-grain leather belts with custom zinc alloy buckles for formal and casual wear. Manufactured for export and private labels.",
-        verified_description_urdu="اعلیٰ کوالٹی اصلی چمڑے کی باضابطہ اور کیژول بیلٹس، مضبوط بکلز اور پائیدار فنشنگ کے ساتھ برآمدی معیار پر تیار کی جاتی ہیں۔",
+        verified_description="Premium artificial leather (PU/PVC/Rexine) belts with custom buckles for formal and casual wear. Manufactured for export and private labels.",
+        verified_description_urdu="اعلیٰ کوالٹی مصنوعی چمڑے کی باضابطہ اور کیژول بیلٹس، مضبوط بکلز اور پائیدار فنشنگ کے ساتھ برآمدی معیار پر تیار کی جاتی ہیں۔",
         images=[
             CatalogueImage(
                 image_id="leather_belt_classic",
-                title="Classic Formal Leather Belt",
-                description="Top-grain black leather belt with brushed silver buckle.",
+                title="Classic Formal Artificial Leather Belt",
+                description="Black artificial leather belt with brushed silver buckle.",
                 relative_path="/catalogue/leather_belts/classic_black.jpg",
                 is_available=False,
                 provenance="placeholder",
             ),
             CatalogueImage(
                 image_id="leather_belt_brown",
-                title="Executive Brown Leather Belt",
-                description="Burnished edge brown leather belt with matte gunmetal buckle.",
+                title="Executive Brown Artificial Leather Belt",
+                description="Burnished edge brown artificial leather belt with matte gunmetal buckle.",
                 relative_path="/catalogue/leather_belts/executive_brown.jpg",
                 is_available=False,
                 provenance="placeholder",
@@ -120,9 +121,9 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="leather_belt_formal_set_01",
                 title="Formal Belts – Black, Brown & Tan (Reference)",
-                description="Three formal belts coiled together — black, dark brown, and tan/cognac — each with a single-prong silver pin buckle and stitched edges. Visual reference only; material (leather vs. PU) unconfirmed from image.",
+                description="Three formal belts coiled together — black, dark brown, and tan/cognac — each with a single-prong silver pin buckle and stitched edges.",
                 relative_path="/catalogue/leather_belts/belt_leather_formal_set_black_brown_tan_01.png",
-                is_available=True,
+                is_available=False,
                 aliases=[
                     "leather belt set", "formal belt black", "formal belt brown", "formal belt tan",
                     "black leather belt", "brown leather belt", "men leather belt", "pin buckle belt",
@@ -133,7 +134,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="leather_belt_tan_brown_pair_01",
                 title="Formal Belts – Tan & Dark Brown Pair (Client Sample)",
-                description="Two upright formal belts: tan/camel with brass antique buckle and double-stitched keeper, dark brown with antique silver buckle. Visual appearance consistent with leather; material grade (full-grain / top-grain / PU) unconfirmed from image.",
+                description="Two upright formal artificial leather belts: tan/camel with brass antique buckle and double-stitched keeper, dark brown with antique silver buckle.",
                 relative_path="/catalogue/leather_belts/belt_leather_tan_darkbrown_formal_set_01.jpg",
                 is_available=True,
                 aliases=[
@@ -147,25 +148,25 @@ CATALOGUE_DATA: List[Product] = [
     ),
 
     # -----------------------------------------------------------------------
-    # 2. REVERSIBLE LEATHER BELTS
+    # 2. REVERSIBLE ARTIFICIAL LEATHER BELTS
     # -----------------------------------------------------------------------
     Product(
         product_id="reversible_belts",
-        product_name="Reversible Leather Belts",
-        product_name_urdu="ریورسیبل لیدر بیلٹس",
+        product_name="Reversible Artificial Leather Belts",
+        product_name_urdu="ریورسیبل مصنوعی چمڑے کے بیلٹس",
         category="Belts",
         keywords=[
             "reversible belt", "reversible belts", "reversible", "dual color belt", "two in one belt",
             "ریورسیبل بیلٹ", "ریورسیبل بیلٹس", "دونوں طرف کی بیلٹ", "ٹو ان ون",
             "रिवर्सिबल बेल्ट", "रिवर्सिबल"
         ],
-        verified_description="Dual-sided leather belts featuring a precision 360-degree twist buckle mechanism (black and brown sides in one belt).",
-        verified_description_urdu="دو طرفہ ریورسیبل لیدر بیلٹ جس میں گھومنے والا پائیدار بکل لگا ہے، ایک طرف کالا اور دوسری طرف براؤن چمڑا استعمال ہوتا ہے۔",
+        verified_description="Dual-sided artificial leather belts featuring a precision 360-degree twist buckle mechanism (black and brown sides in one belt).",
+        verified_description_urdu="دو طرفہ ریورسیبل مصنوعی چمڑے کی بیلٹ جس میں گھومنے والا پائیدار بکل لگا ہے، ایک طرف کالا اور دوسری طرف براؤن رنگ استعمال ہوتا ہے۔",
         images=[
             CatalogueImage(
                 image_id="reversible_belt_twist",
-                title="Twist-Buckle Reversible Belt",
-                description="Dual-sided black/brown leather with rotating buckle.",
+                title="Twist-Buckle Reversible Artificial Leather Belt",
+                description="Dual-sided black/brown artificial leather belt with rotating twist buckle.",
                 relative_path="/catalogue/reversible_belts/twist_dual.jpg",
                 is_available=True,
                 provenance="placeholder",
@@ -214,7 +215,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="fashion_pu_tan_brass_01",
                 title="Tan Fashion Belt – Brass Buckle",
-                description="Single wide tan/cognac fashion belt with oval brass/gold single-prong buckle and punched holes. Smooth matte finish; material (genuine leather vs. PU) unconfirmed from image.",
+                description="Single wide tan/cognac fashion belt with oval brass/gold single-prong buckle and punched holes. Smooth matte PU finish.",
                 relative_path="/catalogue/fashion_pu/belt_pu_fashion_tan_brass_buckle_01.jpg",
                 is_available=True,
                 aliases=[
@@ -257,7 +258,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="silicone_drawcord_round_white_01",
                 title="White Round Braided Drawcord – Silicone-Dipped Tips",
-                description="Coiled white round braided drawcord on black background with herringbone braid pattern and white dipped/coated tips on both ends. Tip material (silicone vs. plastic) unconfirmed from image.",
+                description="Coiled white round braided drawcord on black background with herringbone braid pattern and white dipped/coated tips on both ends.",
                 relative_path="/catalogue/silicone_drawcords/drawcord_round_white_silicone_tips_01.png",
                 is_available=True,
                 aliases=[
@@ -408,9 +409,9 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="webbing_belt_navy_auto_01",
                 title="Navy Canvas/Webbing Belt – Automatic Buckle",
-                description="Coiled navy blue webbing belt with smooth silver metal automatic/no-prong slider buckle. Military/tactical plain navy nylon or polyester style.",
+                description="Coiled navy blue webbing belt with smooth silver metal automatic/no-prong slider buckle.",
                 relative_path="/catalogue/webbing_belts/belt_webbing_navy_automatic_buckle_01.png",
-                is_available=True,
+                is_available=False,
                 aliases=[
                     "canvas belt navy", "automatic buckle belt", "slider buckle belt",
                     "military belt navy", "tactical nylon belt", "no prong belt",
@@ -421,9 +422,9 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="webbing_belt_navy_red_stripe_01",
                 title="Navy/Red/White Striped Webbing Belt – Double D-Ring",
-                description="Blue/navy webbing belt with red and white centre stripes in tricolour pattern, double D-ring silver closure. Classic preppy/nautical nylon webbing style.",
+                description="Blue/navy webbing belt with red and white centre stripes in tricolour pattern, double D-ring silver closure.",
                 relative_path="/catalogue/webbing_belts/belt_webbing_navy_red_white_stripe_d_ring_01.jpg",
-                is_available=True,
+                is_available=False,
                 aliases=[
                     "striped webbing belt", "navy red white belt", "d-ring belt stripe",
                     "nautical belt", "preppy belt", "canvas stripe belt",
@@ -434,7 +435,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="webbing_belt_elastic_stripe_01",
                 title="Navy/Red/White Elastic Stripe Belt – D-Ring",
-                description="Blue and red-white striped elastic woven belt with PU leather navy tabs and single D-ring closure. Fashion/ladies casual style.",
+                description="Blue and red-white striped elastic woven belt with PU leather navy tabs and single D-ring closure.",
                 relative_path="/catalogue/webbing_belts/belt_webbing_elastic_navy_red_white_d_ring_01.jpg",
                 is_available=True,
                 aliases=[
@@ -459,7 +460,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="webbing_belt_tricolor_stripe_01",
                 title="Navy/Light Blue/White Striped Canvas Belt",
-                description="Multicolour striped canvas/webbing belt in navy, light blue and white with single-prong silver buckle and navy suede/PU leather tip. Rolled with visible punch holes.",
+                description="Multicolour striped canvas/webbing belt in navy, light blue and white with single-prong silver buckle and navy PU leather tip.",
                 relative_path="/catalogue/webbing_belts/belt_webbing_navy_lightblue_white_stripe_01.jpg",
                 is_available=True,
                 aliases=[
@@ -472,7 +473,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="webbing_belt_grommet_01",
                 title="Navy/White Stripe Woven Belt – Brass Grommets & Buckle",
-                description="Navy blue knitted/woven stretch belt with white centre stripe, brass rectangular pin buckle, brass grommets/eyelets along the white stripe, and tan leather tip and keeper.",
+                description="Navy blue knitted/woven stretch belt with white centre stripe, brass rectangular pin buckle, brass grommets/eyelets along the white stripe, and tan tip and keeper.",
                 relative_path="/catalogue/webbing_belts/belt_webbing_navy_white_stripe_grommet_brass_01.jpg",
                 is_available=True,
                 aliases=[
@@ -485,7 +486,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="webbing_belt_kids_cartoon_01",
                 title="Kids' Printed Canvas Belt – Cartoon Shark / Yellow",
-                description="Yellow/cream woven canvas belt with cartoon shark/fish and 'Smile' print in blue and red, D-ring black metal closure and tan PU leather tips. Children's novelty style.",
+                description="Yellow/cream woven canvas belt with cartoon shark/fish and 'Smile' print in blue and red, D-ring black metal closure and tan PU tips.",
                 relative_path="/catalogue/webbing_belts/belt_webbing_kids_cartoon_shark_print_yellow_01.jpg",
                 is_available=True,
                 aliases=[
@@ -498,7 +499,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="webbing_belt_grommet_02",
                 title="Navy/White Stripe Woven Belt – Brass Grommets & Buckle (Variant)",
-                description="Similar to webbing_belt_grommet_01 — navy knitted/woven stretch belt with white stripe, brass pin buckle, brass grommets and tan leather tip. Possible colour or size variant.",
+                description="Navy knitted/woven stretch belt with white stripe, brass pin buckle, brass grommets and tan tip.",
                 relative_path="/catalogue/webbing_belts/belt_webbing_navy_white_stripe_grommet_brass_02.jpg",
                 is_available=True,
                 aliases=[
@@ -525,13 +526,13 @@ CATALOGUE_DATA: List[Product] = [
             "بریڈڈ بیلٹ", "بُنی ہوئی بیلٹ", "الاسٹک بیلٹ", "رسی بیلٹ",
             "बुनी हुई बेल्ट", "ब्रेडेड बेल्ट"
         ],
-        verified_description="Woven, braided, and stretch belts in herringbone, rope-braid, and stripe patterns with leather or PU tips, pin buckles, and D-ring closures.",
-        verified_description_urdu="بُنی ہوئی اور بریڈڈ بیلٹس مختلف ڈیزائنوں اور رنگوں میں، لیدر ٹپس اور پن بکلز کے ساتھ دستیاب۔",
+        verified_description="Woven and braided belts in herringbone, rope-braid, and stripe patterns with PU/synthetic tips, pin buckles, and D-ring closures.",
+        verified_description_urdu="بُنی ہوئی اور بریڈڈ بیلٹس مختلف ڈیزائنوں اور رنگوں میں، ٹپس اور پن بکلز کے ساتھ دستیاب۔",
         images=[
             CatalogueImage(
                 image_id="belt_braided_navy_herringbone_01",
-                title="Navy Braided Belt – Brown Leather Tip, Silver Buckle",
-                description="Dark navy/charcoal braided belt with herringbone braid pattern, silver rectangular pin buckle, and brown leather tip and keeper. Coiled on white background.",
+                title="Navy Braided Belt – Brown Tip, Silver Buckle",
+                description="Dark navy/charcoal braided belt with herringbone braid pattern, silver rectangular pin buckle, and brown tip and keeper.",
                 relative_path="/catalogue/belts/braided/belt_braided_navy_herringbone_brown_tip_01.png",
                 is_available=True,
                 aliases=[
@@ -544,7 +545,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="belt_braided_tan_rope_01",
                 title="Tan Rope-Braided Belt – Silver Buckle",
-                description="Tan/camel coloured thick rope-braid construction belt with silver/brushed rectangular pin buckle and tan leather keeper. Coiled on white background.",
+                description="Tan/camel coloured thick rope-braid construction belt with silver/brushed rectangular pin buckle and tan keeper.",
                 relative_path="/catalogue/belts/braided/belt_braided_tan_rope_braid_silver_buckle_01.png",
                 is_available=True,
                 aliases=[
@@ -557,7 +558,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="belt_braided_stretch_multicolor_01",
                 title="Braided Stretch Belts – Assorted Multicolour Set",
-                description="Six braided/woven elastic stretch belts in a 2×3 grid: striped blue-black-cream, plain off-white, olive/khaki, multi-stripe light blue-green-white, chevron weave, and black-red-white striped. All with leather-look tips.",
+                description="Six braided/woven elastic stretch belts in a 2×3 grid: striped blue-black-cream, plain off-white, olive/khaki, multi-stripe light blue-green-white, chevron weave, and black-red-white striped.",
                 relative_path="/catalogue/belts/braided/belt_braided_stretch_assorted_multicolor_01.jpg",
                 is_available=True,
                 aliases=[
@@ -570,7 +571,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="belt_braided_cream_stripe_d_ring_01",
                 title="Cream Woven Belt – Navy/Orange Stripe, D-Ring",
-                description="Cream/beige woven belt with navy and orange diagonal stripe pattern, D-ring silver metal closure and brown leather tip. Flat woven canvas/cotton construction.",
+                description="Cream/beige woven belt with navy and orange diagonal stripe pattern, D-ring silver metal closure and brown tip.",
                 relative_path="/catalogue/belts/braided/belt_braided_cream_navy_orange_stripe_d_ring_01.jpg",
                 is_available=True,
                 aliases=[
@@ -583,7 +584,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="belt_braided_navy_herringbone_gold_01",
                 title="Navy Herringbone Woven Belt – Gold D-Ring",
-                description="Navy blue flat herringbone-woven belt with white fleck detail and brass/gold D-ring closure. Close-up showing weave texture and ring hardware.",
+                description="Navy blue flat herringbone-woven belt with white fleck detail and brass/gold D-ring closure.",
                 relative_path="/catalogue/belts/braided/belt_braided_navy_herringbone_gold_d_ring_01.jpg",
                 is_available=True,
                 aliases=[
@@ -611,13 +612,13 @@ CATALOGUE_DATA: List[Product] = [
             "سسپینڈرز", "بریسز", "بچوں کے سسپینڈرز",
             "सस्पेंडर", "ब्रेसेज़"
         ],
-        verified_description="Elastic and woven suspenders/braces in Y-back and clip styles for men, women, and children. Available with metal clips, button loops, and custom leather back patches.",
+        verified_description="Elastic and woven suspenders/braces in Y-back and clip styles for men, women, and children. Available with metal clips, button loops, and custom back patches.",
         verified_description_urdu="مردوں، خواتین اور بچوں کے لیے الاسٹک اور بُنے ہوئے سسپینڈرز اور بریسز، میٹل کلپس اور مختلف اسٹائل میں دستیاب۔",
         images=[
             CatalogueImage(
                 image_id="suspenders_clip_black_01",
                 title="Black Elastic Suspenders – Chrome Clip Detail",
-                description="Close-up of two black elastic suspender straps with large shiny chrome metal pinch-clips/bulldog clips. Classic heavy-duty suspender clip hardware.",
+                description="Close-up of two black elastic suspender straps with large shiny chrome metal pinch-clips/bulldog clips.",
                 relative_path="/catalogue/suspenders/clip/suspenders_clip_black_elastic_chrome_01.png",
                 is_available=True,
                 aliases=[
@@ -630,7 +631,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="suspenders_clip_red_01",
                 title="Red Elastic Suspenders – Silver Clip Detail",
-                description="Red wide elastic suspender strap with silver metal bulldog/alligator-style clips. Product view on white background showing clip mechanism detail.",
+                description="Red wide elastic suspender strap with silver metal bulldog/alligator-style clips.",
                 relative_path="/catalogue/suspenders/clip/suspenders_clip_red_elastic_silver_01.png",
                 is_available=True,
                 aliases=[
@@ -643,7 +644,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="suspenders_y_back_black_01",
                 title="Black Checkered Y-Back Suspenders with Clip",
-                description="Full Y-back suspenders in black with checkered/woven pattern, three metal pinch clips at bottom, leather back patch at Y-junction, silver adjustment hardware.",
+                description="Full Y-back suspenders in black with checkered/woven pattern, three metal pinch clips at bottom, back patch at Y-junction, silver adjustment hardware.",
                 relative_path="/catalogue/suspenders/y_back/suspenders_y_back_black_checkered_clip_01.png",
                 is_available=True,
                 aliases=[
@@ -656,7 +657,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="suspenders_y_back_red_01",
                 title="Red Slim Y-Back Suspenders with Clip",
-                description="Full Y-back suspenders in red elastic with three silver metal clips, red leather/PU Y-junction patch, slim straps. Unisex slim suspender style.",
+                description="Full Y-back suspenders in red elastic with three silver metal clips, red PU Y-junction patch, slim straps.",
                 relative_path="/catalogue/suspenders/y_back/suspenders_y_back_red_elastic_slim_clip_01.png",
                 is_available=True,
                 aliases=[
@@ -669,7 +670,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="suspenders_kids_navy_01",
                 title="Kids' Y-Back Suspenders – Navy Stripe with Star Patch",
-                description="Children's Y-back suspenders in navy blue and white stripes with a star-shaped tan leather/PU back patch. PU leather tabs at ends (button-loop style attachment). Slim straps in children's sizing.",
+                description="Children's Y-back suspenders in navy blue and white stripes with a star-shaped tan PU back patch and button-loop tabs.",
                 relative_path="/catalogue/suspenders/kids/suspenders_kids_navy_stripe_star_patch_01.jpg",
                 is_available=True,
                 aliases=[
@@ -703,7 +704,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="ribbon_elastic_white_roll_01",
                 title="White Woven Elastic Ribbon Roll",
-                description="Large roll of wide flat white woven elastic/ribbon tape on a cardboard core. Plain white, smooth finish — grosgrain or woven elastic webbing material.",
+                description="Large roll of wide flat white woven elastic/ribbon tape on a cardboard core.",
                 relative_path="/catalogue/ribbons/ribbon_elastic_tape_white_roll_01.png",
                 is_available=True,
                 aliases=[
@@ -716,7 +717,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="ribbon_satin_multicolor_01",
                 title="Multicolour Satin Ribbon Rolls – Assorted",
-                description="Multiple rolls of shiny satin ribbon in a wide variety of colours including pink, white, lavender, grey, rose gold, teal, yellow, brown, gold, magenta, green, red, navy, black, and blue. Glossy wide satin finish.",
+                description="Multiple rolls of shiny satin ribbon in a wide variety of colours including pink, white, lavender, grey, rose gold, teal, yellow, brown, gold, magenta, green, red, navy, black, and blue.",
                 relative_path="/catalogue/ribbons/ribbon_satin_multicolor_assorted_rolls_01.png",
                 is_available=True,
                 aliases=[
@@ -748,7 +749,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="yarn_cones_white_01",
                 title="White Yarn Cones – Industrial Batch",
-                description="Rows of large white cone-shaped spools tightly packed together, all white yarn wound on cardboard cones with grey plastic cores. Industrial factory setting.",
+                description="Rows of large white cone-shaped spools tightly packed together, all white yarn wound on cardboard cones with grey plastic cores.",
                 relative_path="/catalogue/yarn/yarn_cones_white_industrial_01.png",
                 is_available=True,
                 aliases=[
@@ -772,8 +773,8 @@ CATALOGUE_DATA: List[Product] = [
         keywords=[
             "sewing thread", "thread", "thread cone", "overlocking thread", "serger thread",
             "polyester thread", "multicolor thread",
-            "سلائی دھاگہ", "دھاگہ", "تھریڈ",
-            "सिलाई धागा", "धागा", "थ्रेड"
+            "سلائی دھاگہ", "تھریڈ",
+            "सिलाई धागा", "थ्रेड"
         ],
         verified_description="Industrial polyester sewing and overlocking thread cones in a wide range of colours for garment manufacturing.",
         verified_description_urdu="گارمنٹ سلائی کے لیے پولیسٹر سلائی اور اوورلاکنگ تھریڈ کونز، متعدد رنگوں میں۔",
@@ -781,7 +782,7 @@ CATALOGUE_DATA: List[Product] = [
             CatalogueImage(
                 image_id="sewing_thread_cones_multicolor_01",
                 title="Multicolour Sewing Thread Cones – Assorted Set",
-                description="15 colourful sewing/overlocking thread cones on white surface. Colours include navy, teal, red, purple, magenta, lime, pink, grey, blue, terracotta. Yellow plastic cores. Classic thread cone shape.",
+                description="15 colourful sewing/overlocking thread cones on white surface.",
                 relative_path="/catalogue/sewing_thread/sewing_thread_cones_multicolor_assorted_01.png",
                 is_available=True,
                 aliases=[
@@ -822,6 +823,25 @@ class CatalogueRegistry:
             return []
         cat_lower = category.strip().lower()
         return [p for p in self._products_list if p.category.strip().lower() == cat_lower]
+
+    def get_next_unseen_product(
+        self,
+        shown_image_ids: List[str],
+        exclude_product_ids: Optional[List[str]] = None,
+    ) -> Optional[Tuple[Product, CatalogueImage]]:
+        """Finds the next product that still has an unseen image, excluding specified product_ids."""
+        excluded = set(exclude_product_ids or [])
+        for prod in self._products_list:
+            if prod.product_id in excluded:
+                continue
+            unseen = prod.get_unseen_image(shown_image_ids, allow_fallback_cycle=False)
+            if unseen is not None:
+                return (prod, unseen)
+        for prod in self._products_list:
+            unseen = prod.get_unseen_image(shown_image_ids, allow_fallback_cycle=False)
+            if unseen is not None:
+                return (prod, unseen)
+        return None
 
     def get_next_category_image(
         self,
@@ -921,6 +941,11 @@ class CatalogueRegistry:
             pname = prod.product_name.lower()
             if _contains_term(q, pname):
                 score = len(pname)
+                if score > best_len:
+                    best_match, best_len = prod, score
+
+            if _contains_term(q, prod.product_name_urdu):
+                score = len(prod.product_name_urdu)
                 if score > best_len:
                     best_match, best_len = prod, score
 
