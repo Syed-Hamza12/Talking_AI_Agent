@@ -89,7 +89,7 @@ async def test_controller_state_transitions():
     # Generate new proposal -> version 2
     ctrl.handle_proposal(VisualProposal(
         action=VisualActionType.SHOW_PRODUCT,
-        product_id="reversible_belts",
+        product_id="fashion_pu_belts",
         confidence=0.9
     ))
     assert ctrl.state.state_version == 2

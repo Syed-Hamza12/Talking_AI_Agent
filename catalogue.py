@@ -148,33 +148,6 @@ CATALOGUE_DATA: List[Product] = [
     ),
 
     # -----------------------------------------------------------------------
-    # 2. REVERSIBLE ARTIFICIAL LEATHER BELTS
-    # -----------------------------------------------------------------------
-    Product(
-        product_id="reversible_belts",
-        product_name="Reversible Artificial Leather Belts",
-        product_name_urdu="ریورسیبل مصنوعی چمڑے کے بیلٹس",
-        category="Belts",
-        keywords=[
-            "reversible belt", "reversible belts", "reversible", "dual color belt", "two in one belt",
-            "ریورسیبل بیلٹ", "ریورسیبل بیلٹس", "دونوں طرف کی بیلٹ", "ٹو ان ون",
-            "रिवर्सिबल बेल्ट", "रिवर्सिबल"
-        ],
-        verified_description="Dual-sided artificial leather belts featuring a precision 360-degree twist buckle mechanism (black and brown sides in one belt).",
-        verified_description_urdu="دو طرفہ ریورسیبل مصنوعی چمڑے کی بیلٹ جس میں گھومنے والا پائیدار بکل لگا ہے، ایک طرف کالا اور دوسری طرف براؤن رنگ استعمال ہوتا ہے۔",
-        images=[
-            CatalogueImage(
-                image_id="reversible_belt_twist",
-                title="Twist-Buckle Reversible Artificial Leather Belt",
-                description="Dual-sided black/brown artificial leather belt with rotating twist buckle.",
-                relative_path="/catalogue/reversible_belts/twist_dual.jpg",
-                is_available=True,
-                provenance="placeholder",
-            )
-        ]
-    ),
-
-    # -----------------------------------------------------------------------
     # 3. FASHION PU & GIRLS' BELTS
     # -----------------------------------------------------------------------
     Product(

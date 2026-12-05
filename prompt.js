@@ -424,31 +424,6 @@ Suitable for bulk apparel manufacturing.
 
 If asked about customization, explain that production can be discussed according to buyer specifications.
 
-## PRODUCT 2: 2-IN-1 REVERSIBLE LEATHER BELTS
-
-Product:
-Dual-sided reversible leather belts.
-
-Material:
-Solid top-grain leather.
-
-Hardware:
-Precision swivel/reversible alloy buckle mechanism.
-
-Available combination:
-Black and brown dual-tone leather with polished silver hardware.
-
-Applications:
-Corporate executive gifting.
-Travel apparel.
-Premium retail fashion.
-Versatile everyday wear.
-
-Key features:
-Two color options in one belt.
-Premium leather construction.
-Reversible buckle mechanism.
-
 ## PRODUCT 3: FASHION PU AND GIRL'S BELTS
 
 Product:

@@ -73,18 +73,6 @@ When an action IS required, you must output a single JSON block wrapped in ```js
 - Visitor: "کیا آپ چمڑے کی بیلٹ بناتے ہیں؟"
   Output: (nothing)
 
-- Visitor: "مجھے اپنی ریورسیبل بیلٹ دکھائیں۔"
-  Output:
-  ```json
-  {{
-    "action": "SHOW_PRODUCT",
-    "product_id": "reversible_belts",
-    "image_id": null,
-    "confidence": 0.95,
-    "reason": "Explicit reversible belt request"
-  }}
-  ```
-
 - Visitor: "دوسری تصویر دکھائیں" (while showcase is open)
   Output:
   ```json

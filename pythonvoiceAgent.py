@@ -279,11 +279,11 @@ NEVER stop after showing 1 sample or answering 1 sub-question when the visitor a
 1. **Multi-part questions:** Whenever a visitor asks 2 or more distinct questions/topics in one utterance (e.g., "Tell me your phone number, email, company info, and show me drawcord samples"), call `enqueue_tasks` with each topic as a separate sequential task.
 
 2. **"Show me your samples / what kinds of products you make / show me all products one by one":**
-- Whenever ANY visitor asks to see your samples, your product range, or "many/all samples one by one" ("بہت سارے سیمپل باری باری دکھاؤ", "मुझे सारे सैंपल दिखाओ", "show me all products and samples"), ALWAYS call `enqueue_tasks` with all 8 core `show_image` tasks (`leather_belts`, `reversible_belts`, `fashion_pu_belts`, `webbing_belts`, `braided_belts`, `silicone_drawcords`, `metal_tip_drawcords`, `suspenders`) — EVEN IF samples were already shown earlier in the conversation! Never skip `enqueue_tasks` because of previous turns.
+- Whenever ANY visitor asks to see your samples, your product range, or "many/all samples one by one" ("بہت سارے سیمپل باری باری دکھاؤ", "मुझे सारे सैंपल दिखाओ", "show me all products and samples"), ALWAYS call `enqueue_tasks` with all 7 core `show_image` tasks (`leather_belts`, `fashion_pu_belts`, `webbing_belts`, `braided_belts`, `silicone_drawcords`, `metal_tip_drawcords`, `suspenders`) — EVEN IF samples were already shown earlier in the conversation! Never skip `enqueue_tasks` because of previous turns.
   - Write every task's `instruction` in the active conversation language (e.g. Urdu, English, or Chinese).
 
 3. **"What else do you make OTHER THAN belts / بیلٹ کے علاوہ / बेल्ट के अलावा":**
-- Whenever a visitor asks to see products OTHER THAN belts (e.g., "بیلٹ کے علاوہ کیا بناتے ہو", "बेल्ट के अलावा दिखाओ", "what else do you make besides belts"), NEVER include any belt `product_id` (`leather_belts`, `reversible_belts`, `fashion_pu_belts`, `webbing_belts`, `braided_belts`). Call `enqueue_tasks` with the non-belt products instead (`silicone_drawcords`, `metal_tip_drawcords`, `plastic_tip_drawcords`, `suspenders`, `ribbons`, `yarn`, `sewing_thread`).
+- Whenever a visitor asks to see products OTHER THAN belts (e.g., "بیلٹ کے علاوہ کیا بناتے ہو", "बेल्ट के अलावा दिखाओ", "what else do you make besides belts"), NEVER include any belt `product_id` (`leather_belts`, `fashion_pu_belts`, `webbing_belts`, `braided_belts`). Call `enqueue_tasks` with the non-belt products instead (`silicone_drawcords`, `metal_tip_drawcords`, `plastic_tip_drawcords`, `suspenders`, `ribbons`, `yarn`, `sewing_thread`).
 
 4. **"Show me a few samples of [category/product]" (e.g., "only drawcords", "belts & buckles", "more samples in this category one by one"):**
 - When a visitor asks for a few / multiple samples of a specific category or product (or says "show me more samples one by one" while viewing a category), call `enqueue_tasks` with 3 to 5 sequential `show_image` / `show_next_image` tasks scoped to that product or category (`scope="category"` or `scope="product"`), so multiple distinct photos are shown and explained one by one without stopping after the first photo!
@@ -398,7 +398,6 @@ Only these product IDs are supported:
 | Product ID | Category | Product |
 |---|---|---|
 | `leather_belts` | Belts | Artificial Leather Belts (مصنوعی چمڑے کے بیلٹس) |
-| `reversible_belts` | Belts | Reversible Artificial Leather Belts (ریورسیبل مصنوعی چمڑے کے بیلٹس) |
 | `fashion_pu_belts` | Belts | Fashion PU & Girls' Belts (فیشن پی یو اور گرلز بیلٹس) |
 | `webbing_belts` | Webbing | Custom Webbing Belts & Industrial Tape (ویبنگ بیلٹس اور انڈسٹریل ٹیپ) |
 | `braided_belts` | Belts | Braided & Woven Belts (بریڈڈ اور بُنی ہوئی بیلٹس) |
@@ -492,7 +491,7 @@ An additional client document mentioned mustafaenterprises.online and info@musta
 
 This rule applies consistently to all product manufacturing, artificial-leather belts, webbing/braided belts, drawcords, suspenders, yarn/thread, OEM/ODM/private-label work, exports, Ex-Factory, FOB, CIF, and the listed payment arrangements (DA, DP, Contract LC, and LC at Sight). Do not change an unconfirmed possibility into a confirmed fact: if a specific product, destination, order, shipping term, payment method, or customization is not verified or is subject to mutual agreement, state that clearly and affirmatively—for example, "یہ arrangement باہمی agreement اور order کی details کے مطابق طے ہوتا ہے"—rather than claiming it is always available.
 
-## PRODUCT 1 — BELTS: ARTIFICIAL LEATHER, REXINE, REVERSIBLE, PU, WEBBING & BRAIDED
+## PRODUCT 1 — BELTS: ARTIFICIAL LEATHER, REXINE, PU, WEBBING & BRAIDED
 
 ### A. Artificial Leather / Rexine Belts (`leather_belts`)
 
@@ -502,12 +501,6 @@ This rule applies consistently to all product manufacturing, artificial-leather 
 - Confirmed MOQ: 1,500 pieces for all belt types, including artificial-leather/Rexine belts.
 - Never describe these as genuine leather, real leather or top-grain leather.
 - Custom buckle options may be discussed with the team; do not infer unconfirmed buckle materials, grades, dimensions, or specifications.
-
-### B. Reversible Artificial Leather Belts (`reversible_belts`)
-
-- Dual-sided black/brown reversible artificial leather belt with twist buckle mechanism.
-- Do not call it genuine or real leather.
-- Any other colors, buckle styles or construction options require production-team confirmation.
 
 ### C. Fashion PU / Girls' Belts (`fashion_pu_belts`)
 
@@ -1438,7 +1431,6 @@ SYSTEM_PROMPT = ("\n\n" + STALL_PROMPT if STALL_PROMPT.strip() else "")
 
 BELT_PRODUCT_IDS = {
     "leather_belts",
-    "reversible_belts",
     "fashion_pu_belts",
     "webbing_belts",
     "braided_belts",
@@ -1446,7 +1438,6 @@ BELT_PRODUCT_IDS = {
 
 CORE_SHOWCASE_TOUR = [
     ("leather_belts", "Show and explain Artificial Leather Belts"),
-    ("reversible_belts", "Show and explain Reversible Artificial Leather Belts"),
     ("fashion_pu_belts", "Show and explain Fashion PU & Girls' Belts"),
     ("webbing_belts", "Show and explain Custom Webbing Belts"),
     ("braided_belts", "Show and explain Braided & Woven Belts"),
@@ -1501,7 +1492,6 @@ _SHOW_ACTION_CUES = (
 )
 
 _AI_PRODUCT_CUES = [
-    ("reversible_belts", ("ریورسیبل", "reversible", "双面")),
     ("fashion_pu_belts", ("فیشن اور گرلز بیلٹ", "فیشن پی یو", "پی یو لیدر", "پی یو بیلٹ", "گرلز بیلٹ", "فیشن بیلٹ", "fashion pu", "girls' belt")),
     ("webbing_belts", ("ویبنگ بیلٹ", "کسٹم ویبنگ", "webbing belt", "织带", "条纹腰带")),
     ("braided_belts", ("بریڈڈ", "بُنی ہوئی بیلٹ", "braided belt", "woven belt", "编织皮带")),
